@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "lato",
+        "files": [
+          "src/styles/globals.css"
+        ],
+        "createdAt": "2026-11-27T10:09:59.954Z",
+        "reason": "Project design requirement: Lato specified in project branding and tailwind config."
+      }
+    ]
+  }
+}

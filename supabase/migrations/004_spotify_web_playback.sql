@@ -1,0 +1,2 @@
+ALTER TABLE spotify_owner_tokens
+  ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT '';

@@ -1,0 +1,191 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: 'Gloock';
+  src: url('/fonts/gloock-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Lato';
+  src: url('/fonts/lato-light-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Lato';
+  src: url('/fonts/lato-regular-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Lato';
+  src: url('/fonts/lato-bold-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Allura';
+  src: url('/fonts/allura-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --background: #24152f;
+  --foreground: #fff7ed;
+  --royal-purple: #35204f;
+  --muted-violet: #76539a;
+  --emerald: #075b46;
+  --deep-plum: #24152f;
+  --champagne: #d6b56d;
+  --warm-ivory: #fff7ed;
+  --blush: #f1d9c8;
+  --lavender: #c9b6e4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  scroll-behavior: smooth;
+}
+
+body {
+  color: var(--foreground);
+  background:
+    radial-gradient(ellipse at 14% 12%, rgba(118, 83, 154, 0.26), transparent 34rem),
+    radial-gradient(ellipse at 86% 76%, rgba(7, 91, 70, 0.2), transparent 38rem),
+    var(--background);
+  font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  font-synthesis: none;
+}
+
+::selection {
+  color: #24152f;
+  background: #d6b56d;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid #e8d4a2;
+  outline-offset: 4px;
+}
+
+button {
+  font: inherit;
+}
+
+body::-webkit-scrollbar {
+  width: 10px;
+}
+
+body::-webkit-scrollbar-track {
+  background: #24152f;
+}
+
+body::-webkit-scrollbar-thumb {
+  border: 2px solid #24152f;
+  border-radius: 999px;
+  background: #76539a;
+}
+
+.garden-page {
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 15% 15%, rgba(118, 83, 154, 0.25), transparent 32rem),
+    radial-gradient(ellipse at 88% 64%, rgba(7, 91, 70, 0.24), transparent 36rem),
+    #24152f;
+}
+
+.garden-page--light {
+  background:
+    radial-gradient(ellipse at 5% 10%, rgba(214, 181, 109, 0.14), transparent 27rem),
+    radial-gradient(ellipse at 95% 70%, rgba(7, 91, 70, 0.12), transparent 30rem),
+    #fff7ed;
+  color: #35204f;
+}
+
+.eyebrow {
+  color: #e8d4a2;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.section-rule {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(214, 181, 109, 0.65), transparent);
+}
+
+.letter-paper {
+  position: relative;
+  color: #35204f;
+  background: #fff7ed;
+  box-shadow: 0 30px 90px rgba(13, 7, 18, 0.32);
+}
+
+.letter-paper::before {
+  position: absolute;
+  inset: 12px;
+  border: 1px solid rgba(214, 181, 109, 0.55);
+  content: '';
+  pointer-events: none;
+}
+
+.envelope-face {
+  background:
+    linear-gradient(145deg, rgba(255, 247, 237, 0.12), transparent 42%),
+    linear-gradient(35deg, #075b46 0 49.8%, #0b765b 50% 100%);
+  box-shadow: 0 24px 48px rgba(13, 7, 18, 0.24);
+}
+
+.film-edge {
+  background-image: radial-gradient(circle, rgba(232, 212, 162, 0.55) 1px, transparent 1.5px);
+  background-size: 11px 11px;
+}
+
+.tulip-stem {
+  transform-origin: 50% 100%;
+  animation: stem-sway 7s ease-in-out infinite;
+}
+
+@keyframes stem-sway {
+  0%, 100% { transform: rotate(-1.5deg); }
+  50% { transform: rotate(1.5deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
