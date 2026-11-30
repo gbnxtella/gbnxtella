@@ -1,4 +1,4 @@
-import { createFilterProcessor } from './filters'
+import { createFilterProcessor, ORIGINAL_FILTER_ID } from './filters'
 import type { PhotoAdjustments } from './filters'
 
 export type StripFormat = '2x6' | '6x2' | '4x6' | '6x4' | 'square' | '4x5' | '9x16' | 'custom'
@@ -9,9 +9,14 @@ export type StripLayoutKind = 'stack' | 'horizontal' | 'grid' | 'collage' | 'pol
 export type StripPhoto = {
   id: string
   data: string
+  originalData?: string
   filterId: string
   intensity: number
   createdAt: number
+  processingType?: 'realtime' | 'advanced'
+  advancedEffectId?: string
+  processingStatus?: 'pending' | 'complete' | 'error'
+  processingError?: string
   adjustments?: PhotoAdjustments
   cropZoom?: number
   cropX?: number
@@ -574,7 +579,10 @@ export async function renderPhotoStrip(
   const contentTop = height * 0.16
   const contentBottom = height - footerHeight - height * 0.035
   const rects = photoRects(template, template.slots, width, contentTop, contentBottom, options.frameSpacing)
-  const images = await Promise.all(photos.map(async (photo) => ({ photo, image: await loadImage(photo.data) })))
+  const images = await Promise.all(photos.map(async (photo) => ({
+    photo,
+    image: await loadImage(photo.processingType === 'advanced' ? photo.data : photo.originalData ?? photo.data),
+  })))
   const processor = createFilterProcessor()
 
   for (let index = 0; index < template.slots; index += 1) {
@@ -606,7 +614,16 @@ export async function renderPhotoStrip(
     const imageWidth = rect.width - padding * 2
     if (entry) {
       const photoCanvas = document.createElement('canvas')
-      processor.render(entry.image, photoCanvas, entry.photo.filterId, entry.photo.intensity, Math.ceil(Math.max(imageWidth, imageHeight)), 41, entry.photo.adjustments)
+      const isAdvanced = entry.photo.processingType === 'advanced'
+      processor.render(
+        entry.image,
+        photoCanvas,
+        isAdvanced ? ORIGINAL_FILTER_ID : entry.photo.filterId,
+        isAdvanced ? 0 : entry.photo.intensity,
+        Math.ceil(Math.max(imageWidth, imageHeight)),
+        41,
+        entry.photo.adjustments,
+      )
       drawCover(context, photoCanvas, entry.photo, imageX, imageY, imageWidth, imageHeight, options.cornerRadius * (width / 720))
     } else {
       context.save()

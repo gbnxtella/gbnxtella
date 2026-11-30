@@ -1,5 +1,20 @@
 export type FilterCategory =
+  | 'Classic'
   | 'Vintage'
+  | 'Retro'
+  | 'Cinematic'
+  | 'Black & White'
+  | 'Color Effects'
+  | 'Dreamy'
+  | 'Distortion'
+  | 'Artistic'
+  | 'TikTok-inspired'
+  | 'Advanced'
+
+type FilterStyle =
+  | 'Vintage'
+  | 'Beauty'
+  | 'Retro'
   | 'Romantic'
   | 'Aesthetic'
   | 'Professional'
@@ -36,6 +51,11 @@ export type FilterPreset = {
   id: string
   name: string
   category: FilterCategory
+  description?: string
+  processingType?: 'realtime' | 'advanced'
+  advancedEffectId?: string
+  available?: boolean
+  unavailableReason?: string
   brightness: number
   contrast: number
   saturation: number
@@ -68,76 +88,99 @@ export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
 
 const groups: ReadonlyArray<{
   category: FilterCategory
+  style: FilterStyle
   names: readonly string[]
 }> = [
   {
+    category: 'TikTok-inspired',
+    style: 'Beauty',
+    names: [
+      'Natural Glow', 'Soft Skin', 'Peach Glow', 'Porcelain',
+      'Warm Portrait', 'Rosy Portrait', 'Soft Highlights', 'Airbrushed',
+    ],
+  },
+  {
+    category: 'Retro',
+    style: 'Retro',
+    names: [
+      'Disposable Retro', 'Instant Film', 'Camcorder 90s', 'Digital 2000',
+      'Dusty Weekend', 'Home Movie',
+    ],
+  },
+  {
+    category: 'Classic',
+    style: 'Vintage',
+    names: [
+      'Vintage Film', 'Kodak Film', 'Fujifilm Film', 'Polaroid',
+      'Classic Cinema', 'Analog Memories',
+    ],
+  },
+  {
     category: 'Vintage',
+    style: 'Vintage',
     names: [
-      'Vintage Film', '1970s Retro', '1980s Retro', '1990s Disposable Camera', 'Kodak Film',
-      'Fujifilm Film', 'Polaroid', 'Old Photograph', 'Faded Memories', 'Sepia Classic',
-      'Warm Analog', 'Retro Flash', 'Grainy Film', 'Dusty Film', 'Light Leak', 'Film Burn',
-      'Classic Cinema', 'Retro Portrait', 'Analog Memories', 'Nostalgic Summer',
-      '90s Film', '2000s Digital Camera', 'Disposable Camera', 'Kodak Warm', 'Fujifilm Classic',
-      'Vintage Analog', 'Old Film', 'Faded Film', 'Film Flash', 'VHS', 'Retro Cinema',
-      'Classic Sepia', 'Soft Analog', 'Nostalgic Memories',
+      '1970s Retro', '1990s Disposable Camera', 'Retro Flash',
+      'Film Burn', 'Nostalgic Summer',
+      'Kodak Warm', 'Fujifilm Classic',
     ],
   },
   {
-    category: 'Romantic',
+    category: 'Dreamy',
+    style: 'Romantic',
     names: [
-      'Romantic Glow', 'Dreamy Bloom', 'Soft Focus', 'Pink Romance', 'Rose Gold',
-      'Lavender Dream', 'Purple Haze', 'Emerald Dream', 'Golden Hour', 'Sunset Glow',
-      'Blush', 'Angelic Light', 'Soft Pastel', 'Cloud Nine', 'Fairy Tale', 'Magical Sparkle',
-      'Cherry Blossom', 'Sweet Memories', 'Rosy Glow', 'Love Story',
+      'Romantic Glow', 'Soft Focus', 'Pink Romance', 'Rose Gold',
+      'Lavender Dream', 'Emerald Dream', 'Golden Hour', 'Sunset Glow',
+      'Soft Pastel', 'Cloud Nine', 'Magical Sparkle', 'Cherry Blossom',
     ],
   },
   {
-    category: 'Aesthetic',
+    category: 'Cinematic',
+    style: 'Professional',
     names: [
-      'Soft Girl', 'Coquette', 'Dreamy Pink', 'Lavender', 'Emerald Glow', 'Warm Sunset',
-      'Angelic Glow', 'Romantic Bloom', 'Vintage Rose', 'Cloudy Dream', 'Creamy Neutral',
-      'Warm Beige',
-    ],
-  },
-  {
-    category: 'Professional',
-    names: [
-      'Portrait', 'Studio Light', 'Natural Light', 'Cinematic', 'Film Noir', 'High Contrast',
-      'Low Contrast', 'Matte', 'Clean Beauty', 'Editorial', 'Fashion', 'Moody', 'Dramatic',
-      'Rich Color', 'Soft Neutral', 'Bright and Airy', 'Dark and Moody', 'Professional Warm',
-      'Professional Cool', 'Classic Black and White',
+      'Portrait', 'Studio Light', 'Natural Light', 'Cinematic',
+      'Film Noir', 'High Contrast', 'Low Contrast', 'Moody',
+      'Bright and Airy', 'Professional Warm', 'Professional Cool',
     ],
   },
   {
     category: 'Black & White',
+    style: 'Black & White',
     names: [
       'Classic B&W', 'Vintage B&W', 'Soft Monochrome', 'Matte Black', 'Darkroom',
       'Newspaper', 'Silver Film', 'Dramatic Portrait',
     ],
   },
   {
-    category: 'Color',
+    category: 'Color Effects',
+    style: 'Color',
     names: [
-      'Grayscale', 'Sepia', 'Monochrome', 'Invert', 'Warm', 'Cool', 'Red Tint', 'Blue Tint',
-      'Green Tint', 'Purple Tint', 'Emerald Tint', 'Pink Tint', 'Orange Tint', 'Yellow Tint',
-      'Cyan', 'Magenta', 'Pastel', 'Saturated', 'Desaturated', 'Duotone', 'Faded',
-      'Golden Tint', 'Cinematic Teal', 'Color Pop',
+      'Sepia', 'Invert', 'Red Tint', 'Blue Tint',
+      'Green Tint', 'Purple Tint', 'Cyan', 'Magenta', 'Pastel',
+      'Saturated', 'Desaturated', 'Duotone', 'Cinematic Teal', 'Color Pop',
     ],
   },
   {
-    category: 'Creative',
+    category: 'Distortion',
+    style: 'Creative',
     names: [
-      'Mirror', 'Horizontal Flip', 'Vertical Flip', 'Fish Eye', 'Soft Blur', 'Gaussian Blur',
-      'Vignette', 'Motion Blur', 'Double Exposure', 'Chromatic Aberration', 'RGB Split',
-      'Pixelate', 'Sketch', 'Cartoon-style Effect', 'Dream Blur', 'Glow', 'Neon',
-      'Kaleidoscope', 'Retro VHS', 'Glitch',
-      'Dream Glow', 'Film Grain', 'Neon Glow',
+      'Mirror', 'Vertical Flip', 'Fish Eye', 'Chromatic Aberration',
+      'Pixelate', 'Kaleidoscope', 'Glitch',
+    ],
+  },
+  {
+    category: 'Artistic',
+    style: 'Creative',
+    names: [
+      'Soft Blur', 'Vignette', 'Motion Blur', 'Double Exposure',
+      'Sketch', 'Cartoon-style Effect', 'Dream Blur', 'Glow', 'Neon',
     ],
   },
 ]
 
-const palette: Record<FilterCategory, readonly string[]> = {
+const palette: Record<FilterStyle, readonly string[]> = {
   Vintage: ['#b77842', '#e1a45c', '#76533d', '#c17b57', '#e6bf82'],
+  Beauty: ['#f1d4c3', '#efb7ac', '#df9a9a', '#f6decf', '#d9bc9d'],
+  Retro: ['#d49b5b', '#8bb3bd', '#cf8c5a', '#b2a27f', '#e4c78f'],
   Romantic: ['#ef9cab', '#dca48b', '#a88aca', '#e9c2ce', '#efd39a'],
   Aesthetic: ['#ef9cab', '#dca48b', '#a88aca', '#e9c2ce', '#efd39a'],
   Professional: ['#d3b58b', '#8ca6b1', '#a7b3a0', '#ce9874', '#d6c6a9'],
@@ -197,6 +240,14 @@ const namedTints: Record<string, string> = {
 }
 
 const specialEffects: Record<string, FilterEffect> = {
+  'Disposable Retro': 'grain',
+  'Instant Film': 'light-leak',
+  'Camcorder 90s': 'vhs',
+  'VHS Nostalgia': 'vhs',
+  'Digital 2000': 'chromatic',
+  'Flash Film': 'light-leak',
+  'Dusty Weekend': 'dust',
+  'Super 8': 'grain',
   '1990s Disposable Camera': 'grain',
   '90s Film': 'grain',
   'Disposable Camera': 'grain',
@@ -243,16 +294,18 @@ function slug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 }
 
-function makePreset(category: FilterCategory, name: string, index: number, groupIndex: number): FilterPreset {
+function makePreset(category: FilterCategory, style: FilterStyle, name: string, index: number, groupIndex: number): FilterPreset {
   const key = name.toLowerCase()
-  const colorList = palette[category]
+  const colorList = palette[style]
   const tint = namedTints[name] ?? colorList[(index * 2 + groupIndex) % colorList.length]
-  const vintage = category === 'Vintage'
-  const romantic = category === 'Romantic'
-  const aesthetic = category === 'Aesthetic'
-  const professional = category === 'Professional' || category === 'Black & White'
-  const color = category === 'Color'
-  const creative = category === 'Creative'
+  const vintage = style === 'Vintage'
+  const beauty = style === 'Beauty'
+  const retro = style === 'Retro'
+  const romantic = style === 'Romantic'
+  const aesthetic = style === 'Aesthetic'
+  const professional = style === 'Professional' || style === 'Black & White'
+  const color = style === 'Color'
+  const creative = style === 'Creative'
 
   let brightness = 0.88 + ((index * 7 + groupIndex * 3) % 20) * 0.014
   let contrast = 0.84 + ((index * 11 + groupIndex * 5) % 20) * 0.021
@@ -263,7 +316,23 @@ function makePreset(category: FilterCategory, name: string, index: number, group
   let vignette = vintage ? 0.1 + (index % 4) * 0.07 : 0
   let grain = vintage ? 0.045 + (index % 4) * 0.018 : 0
 
-  if (romantic) {
+  if (beauty) {
+    brightness = 1.06 + (index % 5) * 0.018
+    contrast = 0.82 + (index % 4) * 0.025
+    saturation = 0.82 + (index % 5) * 0.05
+    sepia = index % 3 === 0 ? 0.06 : 0
+    hue = [348, 16, 26, 338, 5, 18, 342, 38, 330, 350][index % 10]
+    tintAmount = 0.09 + (index % 4) * 0.018
+  } else if (retro) {
+    brightness = 0.96 + (index % 5) * 0.025
+    contrast = 0.88 + (index % 6) * 0.035
+    saturation = 0.72 + (index % 5) * 0.07
+    sepia = 0.12 + (index % 4) * 0.04
+    hue = [24, 195, 38, 312, 172, 32, 18, 45, 12, 205][index % 10]
+    tintAmount = 0.08 + (index % 4) * 0.015
+    vignette = index % 3 === 0 ? 0.18 : 0.08
+    grain = 0.08 + (index % 4) * 0.025
+  } else if (romantic) {
     brightness = 1.02 + (index % 6) * 0.035
     contrast = 0.86 + (index % 5) * 0.035
     saturation = 0.72 + (index % 7) * 0.095
@@ -304,7 +373,7 @@ function makePreset(category: FilterCategory, name: string, index: number, group
     saturation = 0
     tintAmount = 0
   }
-  if (category === 'Black & White' || key.includes('b&w') || key === 'darkroom' || key === 'newspaper' || key === 'silver film') {
+  if (style === 'Black & White' || key.includes('b&w') || key === 'darkroom' || key === 'newspaper' || key === 'silver film') {
     saturation = 0
     tintAmount = 0
     hue = 0
@@ -377,17 +446,79 @@ function makePreset(category: FilterCategory, name: string, index: number, group
   }
 }
 
-export const FILTER_CATEGORIES: readonly FilterCategory[] = groups.map(({ category }) => category)
+export const FILTER_CATEGORIES: readonly FilterCategory[] = [...new Set(groups.map(({ category }) => category))]
 
 const filterIds = new Set<string>()
-export const FILTERS: readonly FilterPreset[] = groups.flatMap(({ category, names }, groupIndex) =>
+export const FILTERS: readonly FilterPreset[] = groups.flatMap(({ category, style, names }, groupIndex) =>
   names.flatMap((name, index) => {
     const id = slug(name)
     if (filterIds.has(id)) return []
     filterIds.add(id)
-    return [makePreset(category, name, index, groupIndex)]
+    return [makePreset(category, style, name, index, groupIndex)]
   }),
 )
+
+export const ADVANCED_FILTERS: readonly FilterPreset[] = [
+  {
+    id: 'portrait-enhance',
+    name: 'Portrait Enhance',
+    category: 'Advanced',
+    description: 'Denoising, restrained local contrast, and edge-aware sharpening after capture.',
+    processingType: 'advanced',
+    advancedEffectId: 'portrait-enhance',
+    available: false,
+    unavailableReason: 'Checking the Python effects service.',
+    brightness: 1,
+    contrast: 1,
+    saturation: 1,
+    sepia: 0,
+    hue: 0,
+    tint: '#ffffff',
+    tintAmount: 0,
+    vignette: 0,
+    grain: 0,
+  },
+  {
+    id: 'skin-smooth',
+    name: 'Skin Smooth',
+    category: 'Advanced',
+    description: 'Softens detected facial skin while protecting eyes and mouth; applied after capture.',
+    processingType: 'advanced',
+    advancedEffectId: 'skin-smooth',
+    available: false,
+    unavailableReason: 'Checking the Python effects service.',
+    brightness: 1,
+    contrast: 1,
+    saturation: 1,
+    sepia: 0,
+    hue: 0,
+    tint: '#ffffff',
+    tintAmount: 0,
+    vignette: 0,
+    grain: 0,
+  },
+  {
+    id: 'face-lighting',
+    name: 'Face Lighting',
+    category: 'Advanced',
+    description: 'Lifts shadows inside a detected face mask after capture.',
+    processingType: 'advanced',
+    advancedEffectId: 'face-lighting',
+    available: false,
+    unavailableReason: 'Checking the Python effects service.',
+    brightness: 1,
+    contrast: 1,
+    saturation: 1,
+    sepia: 0,
+    hue: 0,
+    tint: '#ffffff',
+    tintAmount: 0,
+    vignette: 0,
+    grain: 0,
+  },
+]
+
+export const FILTER_CATALOG: readonly FilterPreset[] = [...FILTERS, ...ADVANCED_FILTERS]
 
 export const ORIGINAL_FILTER_ID = 'original'
 export const FILTER_COUNT = FILTERS.length
@@ -444,7 +575,7 @@ function drawBase(
 
 function colorize(context: CanvasRenderingContext2D, recipe: FilterPreset): void {
   context.save()
-  context.globalCompositeOperation = recipe.category === 'Color' ? 'color' : 'soft-light'
+  context.globalCompositeOperation = recipe.category === 'Color Effects' ? 'color' : 'soft-light'
   context.globalAlpha = recipe.tintAmount
   context.fillStyle = recipe.tint
   context.fillRect(0, 0, context.canvas.width, context.canvas.height)

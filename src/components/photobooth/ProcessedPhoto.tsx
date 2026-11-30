@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { createFilterProcessor } from '@/lib/photobooth/filters'
+import { createFilterProcessor, ORIGINAL_FILTER_ID } from '@/lib/photobooth/filters'
 import type { StripPhoto } from '@/lib/photobooth/strip'
 
 type ProcessedPhotoProps = {
@@ -16,13 +16,14 @@ export function ProcessedPhoto({ photo, alt, className = '' }: ProcessedPhotoPro
   useEffect(() => {
     let disposed = false
     const image = new Image()
+    const isAdvanced = photo.processingType === 'advanced'
     image.onload = () => {
       if (disposed || !canvasRef.current) return
       createFilterProcessor().render(
         image,
         canvasRef.current,
-        photo.filterId,
-        photo.intensity,
+        isAdvanced ? ORIGINAL_FILTER_ID : photo.filterId,
+        isAdvanced ? 0 : photo.intensity,
         540,
         41,
         photo.adjustments,
@@ -32,7 +33,7 @@ export function ProcessedPhoto({ photo, alt, className = '' }: ProcessedPhotoPro
       const canvas = canvasRef.current
       if (!disposed && canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
     }
-    image.src = photo.data
+    image.src = isAdvanced ? photo.data : photo.originalData ?? photo.data
     return () => { disposed = true }
   }, [photo])
 

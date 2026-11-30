@@ -3,7 +3,7 @@ export function HeroSection() {
     <section className="relative py-24 px-4 md:px-8">
       <div className="max-w-7xl mx-auto text-center">
         <h1 className="text-5xl md:text-7xl lg:text-8xl font-serif font-bold text-primary-purple mb-4 magical-gradient">
-          A Romantic Surprise for Ella
+          A Website for Ella
         </h1>
         <p className="text-xl md:text-2xl text-secondary-purple/60 mb-12 max-w-2xl mx-auto leading-relaxed">
           Experience a beautifully crafted romantic journey — designed with thoughtfulness, warmth, and affection just for you.

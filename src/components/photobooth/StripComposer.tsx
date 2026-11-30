@@ -39,6 +39,8 @@ type StripComposerProps = {
   photos: readonly StripPhoto[]
   selectedIds: string[]
   onSelectionChange: (ids: string[]) => void
+  initialTemplateId?: string
+  onTemplateChange?: (templateId: string) => void
 }
 
 type GalleryCategory = 'All' | 'Favorites' | 'Recent' | StripTemplate['category']
@@ -104,8 +106,8 @@ function TemplateThumbnail({ template }: { template: StripTemplate }) {
   )
 }
 
-export function StripComposer({ photos, selectedIds, onSelectionChange }: StripComposerProps) {
-  const [templateId, setTemplateId] = useState('classic-vintage')
+export function StripComposer({ photos, selectedIds, onSelectionChange, initialTemplateId = 'classic-vintage', onTemplateChange }: StripComposerProps) {
+  const [templateId, setTemplateId] = useState(initialTemplateId)
   const [options, setOptions] = useState<StripOptions>(() => defaultOptions(STRIP_TEMPLATES[0]))
   const [previewUrl, setPreviewUrl] = useState('')
   const [error, setError] = useState('')
@@ -128,6 +130,14 @@ export function StripComposer({ photos, selectedIds, onSelectionChange }: StripC
   const draggingIdRef = useRef<string | null>(null)
 
   const template = STRIP_TEMPLATES.find((item) => item.id === templateId) ?? STRIP_TEMPLATES[0]
+
+  useEffect(() => {
+    if (STRIP_TEMPLATES.some((item) => item.id === initialTemplateId)) {
+      setTemplateId(initialTemplateId)
+      const nextTemplate = STRIP_TEMPLATES.find((item) => item.id === initialTemplateId)
+      if (nextTemplate) setOptions(defaultOptions(nextTemplate))
+    }
+  }, [initialTemplateId])
   const selectedPhotos = useMemo(
     () => selectedIds
       .map((id) => photos.find((photo) => photo.id === id))
@@ -217,6 +227,7 @@ export function StripComposer({ photos, selectedIds, onSelectionChange }: StripC
 
   const selectTemplate = (next: StripTemplate) => {
     setTemplateId(next.id)
+    onTemplateChange?.(next.id)
     setReplacingIndex(null)
     setSelectedDecorationId(null)
     setOptions((current) => ({

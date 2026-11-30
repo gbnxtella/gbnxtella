@@ -33,7 +33,7 @@ export function Navigation({ className, visible = true }: NavigationProps) {
           <span className="grid h-10 w-10 place-items-center text-gold-400 transition-transform group-hover:rotate-12">
             <Flower2 className="h-5 w-5" strokeWidth={1.5} />
           </span>
-          <span className="font-handwritten text-3xl leading-none text-ivory-50">For Ella</span>
+          <span className="font-handwritten text-3xl leading-none text-ivory-50">Ella Nutella</span>
         </Link>
         <div className="hidden items-center gap-2 md:flex">
           {links.map(({ href, label }) => {
