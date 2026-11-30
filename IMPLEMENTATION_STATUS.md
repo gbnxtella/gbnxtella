@@ -76,3 +76,13 @@ The worktree already contained unrelated changes before this implementation; pre
 Source validation is complete, but live data-backed functionality is **blocked on Supabase setup**. The configured Supabase API currently does not expose the base `letters` or `confessions` tables, so the baseline schema (migration `001`), Spotify schema (`002`), and dynamic content schema (`003`) must be verified and applied in order. They were not applied during this audit; no production database was modified.
 
 The Spotify owner session was unavailable, so authenticated CRUD, publish, reorder, and Spotify playlist workflows remain untested. Camera capture and exported-image parity also remain untested because this browser audit did not request camera permission. Do not expose or paste environment secrets.
+
+## Music player customization update — 2026-11-30
+
+- Added an admin customization panel for display name, position, expanded/compact size, typography, colors, opacity, border radius, shadow, notification colors/duration, transition style/speed, default volume, and automatic random playback.
+- The preview shares the homepage player's CSS and remains visual-only; it does not start or interrupt audio.
+- Kept the current song title and play/pause visible in compact mode. The volume slider remains available, either directly or through an accessible reveal control.
+- Settings are saved through the existing `site_settings` Supabase table and applied to the active player after save. The root-layout audio element remains mounted across internal navigation.
+- Added migration `006_remove_spotify_integration.sql` to remove Spotify-owned music settings and token data. It has not been applied to any database.
+- Validation: TypeScript, lint, and production build passed. Existing lint warnings remain. Browser verification confirmed one audio element, continued playback and visible track title while navigating from `/` to `/letters`, and compact player controls within a 390px viewport.
+- Admin settings persistence was not exercised against Supabase; the migration was not run and production data was not modified.

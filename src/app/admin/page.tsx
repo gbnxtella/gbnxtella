@@ -15,8 +15,8 @@ const cards = [
   },
   {
     href: '/admin/music',
-    title: 'Spotify & music',
-    description: 'Manage the owner connection, playlist, and homepage player.',
+    title: 'Local music',
+    description: 'Review the songs served by the homepage music player.',
   },
 ]
 

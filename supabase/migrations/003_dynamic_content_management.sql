@@ -23,17 +23,6 @@ ALTER TABLE confessions
   ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'garden',
   ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
-ALTER TABLE music_settings
-  ADD COLUMN IF NOT EXISTS description TEXT,
-  ADD COLUMN IF NOT EXISTS spotify_item_type TEXT,
-  ADD COLUMN IF NOT EXISTS spotify_item_id TEXT;
-
-UPDATE music_settings
-SET spotify_item_type = 'playlist',
-    spotify_item_id = spotify_playlist_id
-WHERE spotify_item_type IS NULL
-  AND spotify_playlist_id IS NOT NULL;
-
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -56,18 +45,6 @@ BEGIN
       CHECK (theme IN ('garden', 'rose', 'emerald', 'ivory'));
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conname = 'music_settings_spotify_item_type_check'
-      AND conrelid = 'music_settings'::regclass
-  ) THEN
-    ALTER TABLE music_settings
-      ADD CONSTRAINT music_settings_spotify_item_type_check
-      CHECK (
-        spotify_item_type IS NULL
-        OR spotify_item_type IN ('playlist', 'album', 'track', 'show', 'episode')
-      );
-  END IF;
 END
 $$;
 
@@ -83,10 +60,6 @@ WHERE id IN (SELECT id FROM published_confessions WHERE position > 1);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_confessions_single_published
   ON confessions (is_published)
   WHERE is_published;
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_music_settings_spotify_item
-  ON music_settings (spotify_item_type, spotify_item_id)
-  WHERE spotify_item_type IS NOT NULL AND spotify_item_id IS NOT NULL;
 
 DROP POLICY IF EXISTS "Public can read published letters" ON letters;
 CREATE POLICY "Public can read published letters"

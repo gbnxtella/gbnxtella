@@ -18,6 +18,8 @@ export type PlayerTheme = 'dark' | 'light' | 'purple' | 'emerald' | 'custom'
 export type PlayerAnimationStyle = 'fade' | 'slide' | 'scale'
 
 export interface PlayerCustomizationSettings {
+  displayName: string
+  fontFamily: 'serif' | 'sans-serif' | 'cursive'
   position: PlayerPosition
   theme: PlayerTheme
   backgroundColor: string
@@ -65,6 +67,7 @@ export interface OwnerSiteSettings {
   enable_privacy_mode: boolean
   password_hash: string | null
   enable_music: boolean
+  automatic_random_playback: boolean
   random_selection_enabled: boolean
   auto_start_enabled: boolean
   change_on_new_session: boolean
@@ -77,6 +80,7 @@ export interface OwnerSiteSettings {
 
 export interface PublicPlayerSettings {
   enabled: boolean
+  automaticRandomPlayback: boolean
   defaultVolume: number
   autoNext: boolean
   randomSelection: boolean

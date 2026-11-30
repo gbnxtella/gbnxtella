@@ -1,6 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  DEFAULT_PLAYER_CUSTOMIZATION,
+  parsePlayerCustomizationSettings,
+} from '@/lib/player-customization'
+import type { PlayerCustomizationSettings } from '@/types/settings'
+import { getPlayerAppearanceStyle } from '@/lib/player-appearance'
 import styles from './LocalMusicPlayer.module.css'
 
 interface LocalTrack {
@@ -210,6 +216,12 @@ export function LocalMusicPlayer() {
   const [volume, setVolume] = useState(0.5)
   const [preferenceMessage, setPreferenceMessage] = useState('')
   const [reload, setReload] = useState(0)
+  const [customization, setCustomization] = useState<PlayerCustomizationSettings>({
+    ...DEFAULT_PLAYER_CUSTOMIZATION,
+  })
+  const [automaticRandomPlayback, setAutomaticRandomPlayback] = useState(true)
+  const [playerSettingsLoaded, setPlayerSettingsLoaded] = useState(false)
+  const [volumeControlOpen, setVolumeControlOpen] = useState(false)
 
   const clearAutoplayGestureFallback = useCallback(() => {
     autoplayGestureCleanupRef.current?.()
@@ -230,7 +242,7 @@ export function LocalMusicPlayer() {
       if (
         event.target instanceof Element &&
         event.target.closest(
-          'button[aria-label="Play local music"], button[aria-label="Pause local music"], button[aria-label="Play another random song"]'
+          'button[aria-label="Play music"], button[aria-label="Pause music"], button[aria-label="Play next random song"]'
         )
       ) {
         return
@@ -518,7 +530,72 @@ export function LocalMusicPlayer() {
   }, [reload])
 
   useEffect(() => {
+    const controller = new AbortController()
+
+    async function loadPlayerSettings() {
+      try {
+        const response = await fetch('/api/music/player-settings', {
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        const payload: unknown = await response.json()
+        if (!response.ok || !isRecord(payload)) {
+          throw new Error('Saved player settings could not be loaded.')
+        }
+
+        const parsedCustomization = parsePlayerCustomizationSettings(payload.customization)
+        if (
+          !parsedCustomization ||
+          typeof payload.automaticRandomPlayback !== 'boolean' ||
+          typeof payload.defaultVolume !== 'number' ||
+          !Number.isFinite(payload.defaultVolume) ||
+          payload.defaultVolume < 0 ||
+          payload.defaultVolume > 100
+        ) {
+          throw new Error('Saved player settings are invalid.')
+        }
+
+        setCustomization(parsedCustomization)
+        setAutomaticRandomPlayback(payload.automaticRandomPlayback)
+        const sharedState = readSharedPlayerState()
+        let savedVolume: string | null = null
+        if (parsedCustomization.rememberVolume) {
+          try {
+            savedVolume = window.localStorage.getItem(VOLUME_PREFERENCE_KEY)
+          } catch {
+            setPreferenceMessage('Your browser blocked saving the volume preference.')
+          }
+        }
+        const parsedSavedVolume = savedVolume === null ? Number.NaN : Number(savedVolume)
+        const initialVolume = parsedCustomization.rememberVolume && sharedState
+          ? sharedState.volume
+          : parsedCustomization.rememberVolume && Number.isFinite(parsedSavedVolume)
+            ? Math.min(1, Math.max(0, parsedSavedVolume))
+            : payload.defaultVolume / 100
+        setVolume(initialVolume)
+        sharedStateRef.current.volume = initialVolume
+        if (audioRef.current) audioRef.current.volume = initialVolume
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return
+        console.error('Unable to load public music player settings:', error)
+        setPreferenceMessage('Using the default player appearance because saved settings are unavailable.')
+      } finally {
+        if (!controller.signal.aborted) setPlayerSettingsLoaded(true)
+      }
+    }
+
+    const handleSettingsUpdated = () => void loadPlayerSettings()
+    window.addEventListener('ella-player-settings-updated', handleSettingsUpdated)
+    void loadPlayerSettings()
+    return () => {
+      controller.abort()
+      window.removeEventListener('ella-player-settings-updated', handleSettingsUpdated)
+    }
+  }, [])
+
+  useEffect(() => {
     if (listState !== 'ready' || tracks.length === 0 || autoplayAttemptedRef.current) return
+    if (!playerSettingsLoaded || !automaticRandomPlayback) return
 
     const state = sharedStateRef.current
     if (state.playing && state.ownerTabId !== null) return
@@ -526,32 +603,9 @@ export function LocalMusicPlayer() {
     autoplayAttemptedRef.current = true
     const index = currentIndexRef.current
     if (index !== null) void playTrackRef.current(index)
-  }, [listState, tracks])
+  }, [automaticRandomPlayback, listState, playerSettingsLoaded, tracks])
 
   useEffect(() => clearAutoplayGestureFallback, [clearAutoplayGestureFallback])
-
-  useEffect(() => {
-    try {
-      const sharedState = readSharedPlayerState()
-      if (sharedState) {
-        sharedStateRef.current = sharedState
-        setVolume(sharedState.volume)
-        return
-      }
-
-      const savedVolume = window.localStorage.getItem(VOLUME_PREFERENCE_KEY)
-      if (savedVolume !== null) {
-        const parsedVolume = Number(savedVolume)
-        if (Number.isFinite(parsedVolume)) {
-          const nextVolume = Math.min(1, Math.max(0, parsedVolume))
-          sharedStateRef.current.volume = nextVolume
-          setVolume(nextVolume)
-        }
-      }
-    } catch {
-      setPreferenceMessage('Your browser blocked saving the volume preference.')
-    }
-  }, [])
 
   useEffect(() => {
     if (!notificationVisible) return
@@ -625,20 +679,21 @@ export function LocalMusicPlayer() {
 
       clearAutoplayGestureFallback()
       setPlaying(true)
-      setExpanded(true)
       const notice = `Now playing: ${track.filename}`
-      const notificationUntil = Date.now() + 5000
-      setNotification(notice)
+      const notificationUntil =
+        Date.now() + customization.notificationDurationSeconds * 1000
+      setExpanded(customization.notificationEnabled)
+      setNotification(customization.notificationEnabled ? notice : '')
       setNotificationKey((key) => key + 1)
-      setNotificationVisible(true)
+      setNotificationVisible(customization.notificationEnabled)
       publishSharedStateRef.current({
         ownerTabId: tabId || null,
         trackUrl: track.publicUrl,
         currentTime: audio.currentTime,
         playing: true,
-        expanded: true,
-        notification: notice,
-        notificationUntil,
+        expanded: customization.notificationEnabled,
+        notification: customization.notificationEnabled ? notice : '',
+        notificationUntil: customization.notificationEnabled ? notificationUntil : 0,
       })
     } catch (error) {
       if (generation !== generationRef.current || errorName(error) === 'AbortError') return
@@ -657,7 +712,7 @@ export function LocalMusicPlayer() {
 
       failTrackRef.current(index, generation)
     }
-  }, [clearAutoplayGestureFallback, registerAutoplayGestureFallback, volume])
+  }, [clearAutoplayGestureFallback, customization, registerAutoplayGestureFallback, volume])
 
   playTrackRef.current = playTrack
 
@@ -828,11 +883,13 @@ export function LocalMusicPlayer() {
       publishSharedStateRef.current({ volume: nextVolume })
     }
 
-    try {
-      window.localStorage.setItem(VOLUME_PREFERENCE_KEY, String(nextVolume))
-      setPreferenceMessage('')
-    } catch {
-      setPreferenceMessage('Your browser blocked saving the volume preference.')
+    if (customization.rememberVolume) {
+      try {
+        window.localStorage.setItem(VOLUME_PREFERENCE_KEY, String(nextVolume))
+        setPreferenceMessage('')
+      } catch {
+        setPreferenceMessage('Your browser blocked saving the volume preference.')
+      }
     }
   }
 
@@ -861,6 +918,14 @@ export function LocalMusicPlayer() {
 
   const handleEnded = () => {
     setPlaying(false)
+    if (!automaticRandomPlayback) {
+      publishSharedStateRef.current({
+        playing: false,
+        ownerTabId: null,
+        currentTime: 0,
+      })
+      return
+    }
     const nextIndex = chooseRandomIndex(
       tracksRef.current.length,
       currentIndexRef.current,
@@ -880,6 +945,11 @@ export function LocalMusicPlayer() {
 
   const hasTracks = tracks.length > 0
   const noTracksAvailable = listState === 'ready' && !hasTracks
+  const playerStyle = getPlayerAppearanceStyle(customization)
+  const edgeProperty = customization.position === 'bottom-left' ? 'left' : 'right'
+  const safeAreaEdge = customization.position === 'bottom-left'
+    ? 'env(safe-area-inset-left)'
+    : 'env(safe-area-inset-right)'
 
   const audioElement = (
     <audio
@@ -934,6 +1004,7 @@ export function LocalMusicPlayer() {
         <button
           type="button"
           className={styles.restoreButton}
+          style={{ ...playerStyle, [edgeProperty]: `max(1rem, ${safeAreaEdge})` }}
           aria-controls={playerId}
           onClick={() => handleSettingChange('hidden', false)}
         >
@@ -946,10 +1017,18 @@ export function LocalMusicPlayer() {
   return (
     <>
       {audioElement}
-      <aside id={playerId} className={styles.player} aria-label="Local music player">
+      <aside
+        id={playerId}
+        className={`${styles.player} ${expanded ? styles.expanded : styles.minimized} ${styles[customization.animationStyle]}`}
+        style={{
+          ...playerStyle,
+          [edgeProperty]: `max(1rem, ${safeAreaEdge})`,
+        }}
+        aria-label="Local music player"
+      >
         <div className={styles.header}>
           <div className={styles.trackInfo}>
-            <p className={styles.eyebrow}>A little music for you</p>
+            <p className={styles.eyebrow}>{customization.displayName}</p>
             <p className={styles.filename} title={selectedTrack?.filename ?? undefined}>
               {listState === 'loading'
                 ? 'Finding a song…'
@@ -961,17 +1040,18 @@ export function LocalMusicPlayer() {
             className={styles.button}
             onClick={handlePlayPause}
             disabled={!hasTracks || listState === 'loading'}
-            aria-label={playing ? 'Pause local music' : 'Play local music'}
+            aria-label={playing ? 'Pause music' : 'Play music'}
+            title={playing ? 'Pause music' : 'Play music'}
           >
-            {playing ? 'Pause' : 'Play'}
+            {playing ? 'Pause music' : 'Play music'}
           </button>
           <button
             type="button"
-            className={styles.iconButton}
+            className={`${styles.iconButton} ${styles.expandedOnly}`}
             onClick={handleNext}
             disabled={!hasTracks}
-            aria-label="Play another random song"
-            title="Another song"
+            aria-label="Play next random song"
+            title="Play next random song"
           >
             ↻
           </button>
@@ -979,18 +1059,18 @@ export function LocalMusicPlayer() {
             type="button"
             className={styles.iconButton}
             onClick={() => handleSettingChange('expanded', !expanded)}
-            aria-label={expanded ? 'Minimize player details' : 'Expand player details'}
+            aria-label={expanded ? 'Minimize player' : 'Restore player'}
             aria-expanded={expanded}
-            title={expanded ? 'Minimize details' : 'Expand details'}
+            title={expanded ? 'Minimize player' : 'Restore player'}
           >
             {expanded ? '⌄' : '⌃'}
           </button>
           <button
             type="button"
-            className={styles.iconButton}
+            className={`${styles.iconButton} ${styles.expandedOnly}`}
             onClick={() => handleSettingChange('hidden', true)}
             aria-label="Hide music player without stopping playback"
-            title="Hide player"
+            title="Hide music player"
           >
             ×
           </button>
@@ -1027,27 +1107,51 @@ export function LocalMusicPlayer() {
         )}
 
         <div className={styles.details}>
-          <label className={styles.volume} htmlFor={`${playerId}-volume`}>
-            <span>Volume</span>
-            <input
-              id={`${playerId}-volume`}
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              value={volume}
-              onChange={(event) => handleVolumeChange(Number(event.currentTarget.value))}
-              aria-label="Music volume"
-            />
-          </label>
-          <a
-            className={`${styles.button} ${styles.spotifyLink}`}
-            href={SPOTIFY_PLAYLIST_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Open Spotify
-          </a>
+          {customization.collapsedShowVolume || volumeControlOpen ? (
+            <label className={styles.volume} htmlFor={`${playerId}-volume`}>
+              <span>Music volume</span>
+              <input
+                id={`${playerId}-volume`}
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={volume}
+                onChange={(event) => handleVolumeChange(Number(event.currentTarget.value))}
+                aria-label="Music volume"
+              />
+            </label>
+          ) : (
+            <button
+              type="button"
+              className={styles.volumeToggle}
+              onClick={() => setVolumeControlOpen(true)}
+              aria-expanded={volumeControlOpen}
+              aria-label="Show music volume controls"
+            >
+              Volume
+            </button>
+          )}
+          {customization.collapsedShowVolume === false && volumeControlOpen && (
+            <button
+              type="button"
+              className={styles.volumeToggle}
+              onClick={() => setVolumeControlOpen(false)}
+              aria-label="Hide music volume controls"
+            >
+              Close volume
+            </button>
+          )}
+          {expanded && (
+            <a
+              className={`${styles.button} ${styles.externalLink}`}
+              href={SPOTIFY_PLAYLIST_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open Spotify Playlist
+            </a>
+          )}
         </div>
 
       </aside>

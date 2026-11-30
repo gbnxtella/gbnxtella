@@ -1,6 +1,8 @@
 import type { PlayerCustomizationSettings } from '@/types/settings'
 
 export const DEFAULT_PLAYER_CUSTOMIZATION: PlayerCustomizationSettings = {
+  displayName: 'A little music for you',
+  fontFamily: 'serif',
   position: 'bottom-right',
   theme: 'purple',
   backgroundColor: '#24152F',
@@ -63,6 +65,12 @@ function isHexColor(value: unknown): value is string {
 export function isPlayerCustomizationSettings(value: unknown): value is PlayerCustomizationSettings {
   if (!isRecord(value)) return false
   if (Object.keys(value).some((key) => !(key in DEFAULT_PLAYER_CUSTOMIZATION))) return false
+  if (
+    typeof value.displayName !== 'string' ||
+    value.displayName.trim().length < 1 ||
+    value.displayName.length > 60 ||
+    !isOneOf(value.fontFamily, ['serif', 'sans-serif', 'cursive'])
+  ) return false
 
   const booleanKeys = [
     'notificationEnabled',
@@ -129,7 +137,9 @@ export function isPlayerCustomizationSettings(value: unknown): value is PlayerCu
 export function parsePlayerCustomizationSettings(
   value: unknown
 ): PlayerCustomizationSettings | null {
-  return isPlayerCustomizationSettings(value) ? value : null
+  if (!isRecord(value)) return null
+  const merged = { ...DEFAULT_PLAYER_CUSTOMIZATION, ...value }
+  return isPlayerCustomizationSettings(merged) ? merged : null
 }
 
 export function playerCustomizationFromStoredValue(

@@ -76,6 +76,7 @@ export async function getOwnerSettings(): Promise<OwnerSiteSettings> {
   const enablePrivacyMode = allSettings.get('enable_privacy_mode') === 'true'
   const passwordHash = allSettings.get('password_hash')
   const enableMusic = allSettings.get('enable_music') !== 'false' // Default: true
+  const automaticRandomPlayback = allSettings.get('automatic_random_playback') !== 'false'
   const randomSelectionEnabled = allSettings.get('random_selection_enabled') !== 'false' // Default: true
   const autoStartEnabled = allSettings.get('auto_start_enabled') !== 'false' // Default: true
   const changeOnNewSession = allSettings.get('change_on_new_session') === 'true' // Default: true
@@ -103,6 +104,7 @@ export async function getOwnerSettings(): Promise<OwnerSiteSettings> {
     enable_privacy_mode: enablePrivacyMode,
     password_hash: passwordHash || null,
     enable_music: enableMusic,
+    automatic_random_playback: automaticRandomPlayback,
     random_selection_enabled: randomSelectionEnabled,
     auto_start_enabled: autoStartEnabled,
     change_on_new_session: changeOnNewSession,
@@ -122,6 +124,7 @@ export async function getPublicPlayerSettings(): Promise<PublicPlayerSettings> {
 
   return {
     enabled: settings.enable_music,
+    automaticRandomPlayback: settings.automatic_random_playback,
     defaultVolume: settings.default_volume,
     autoNext: settings.auto_next,
     randomSelection: settings.random_selection_enabled,

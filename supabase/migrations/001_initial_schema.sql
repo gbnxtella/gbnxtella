@@ -80,7 +80,6 @@ CREATE POLICY "Service role can manage site settings"
 CREATE TABLE IF NOT EXISTS music_settings (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   playlist_name TEXT NOT NULL,
-  spotify_playlist_id TEXT,
   is_active BOOLEAN NOT NULL DEFAULT false,
   display_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

@@ -252,8 +252,7 @@ export function LetterManagementSection() {
       {state === 'error' && <button type="button" onClick={() => void loadLetters()} className="mt-5 rounded-full border border-gold-400/40 px-4 py-2 text-sm">Try again</button>}
       {state === 'owner-required' && (
         <div className="mt-5 rounded-xl border border-gold-400/20 bg-plum-900/70 p-5">
-          <p className="text-sm text-lavender-300">Connect the configured Spotify owner account to manage site content.</p>
-          <a href="/api/spotify/authorize" className="mt-4 inline-flex rounded-full bg-gold-400 px-5 py-2.5 text-sm font-semibold text-plum-900">Connect Spotify owner</a>
+          <p className="text-sm text-lavender-300">The fixed administrator session is required to manage this content.</p>
         </div>
       )}
 
