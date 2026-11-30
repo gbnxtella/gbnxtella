@@ -1,3 +1,5 @@
+import { PHOTO_PROCESSING_CONSENT_HEADER } from './processing-consent'
+
 export type PhotoEffectCapability = {
   id: string
   name: string
@@ -66,8 +68,13 @@ export async function processCapturedPhoto(
   dataUrl: string,
   effectId: string,
   intensity: number,
+  hasProcessingConsent: boolean,
   signal?: AbortSignal,
 ): Promise<string> {
+  if (!hasProcessingConsent) {
+    throw new Error('Allow photo processing before using an advanced effect.')
+  }
+
   const image = await fetch(dataUrl, { signal }).then((response) => response.blob())
   const formData = new FormData()
   formData.append('image', image, 'capture.jpg')
@@ -78,6 +85,7 @@ export async function processCapturedPhoto(
     method: 'POST',
     body: formData,
     cache: 'no-store',
+    headers: { [PHOTO_PROCESSING_CONSENT_HEADER]: 'true' },
     signal,
   })
 

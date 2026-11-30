@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { PHOTO_PROCESSING_CONSENT_HEADER, hasPhotoProcessingConsent } from '@/lib/photobooth/processing-consent'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -54,6 +55,13 @@ async function proxy(request: Request, context: RouteContext, method: 'GET' | 'P
     return NextResponse.json({ error: 'Unknown photo-processing endpoint.' }, { status: 404 })
   }
 
+  if (method === 'POST' && !hasPhotoProcessingConsent(request.headers.get(PHOTO_PROCESSING_CONSENT_HEADER))) {
+    return NextResponse.json(
+      { error: 'Explicit consent is required before sending a photo for advanced processing.' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
+
   const serviceBaseUrl = process.env.PHOTOBOOTH_EFFECTS_API_URL ?? 'http://127.0.0.1:8000'
   const servicePath = method === 'GET'
     ? endpoint === 'effects' ? '/api/effects' : '/api/health'
@@ -71,6 +79,12 @@ async function proxy(request: Request, context: RouteContext, method: 'GET' | 'P
     }
   }
 
+  const upstreamController = new AbortController()
+  const abortUpstream = () => upstreamController.abort()
+  if (request.signal.aborted) abortUpstream()
+  else request.signal.addEventListener('abort', abortUpstream, { once: true })
+  const timeoutId = setTimeout(abortUpstream, 30_000)
+
   try {
     const upstream = await fetch(new URL(servicePath, serviceBaseUrl), {
       method,
@@ -79,7 +93,7 @@ async function proxy(request: Request, context: RouteContext, method: 'GET' | 'P
         : undefined,
       body: method === 'POST' ? body : undefined,
       cache: 'no-store',
-      signal: AbortSignal.timeout(30_000),
+      signal: upstreamController.signal,
     })
     const headers = new Headers({
       'Cache-Control': 'no-store',
@@ -89,10 +103,20 @@ async function proxy(request: Request, context: RouteContext, method: 'GET' | 'P
     if (contentType) headers.set('Content-Type', contentType)
     return new Response(upstream.body, { status: upstream.status, headers })
   } catch {
+    if (request.signal.aborted) return new Response(null, { status: 499 })
+    if (upstreamController.signal.aborted) {
+      return NextResponse.json(
+        { error: 'The photo-processing service took too long to respond.' },
+        { status: 504, headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
     return NextResponse.json(
       { error: 'The photo-processing service is unavailable. The camera and browser filters are still ready.' },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     )
+  } finally {
+    clearTimeout(timeoutId)
+    request.signal.removeEventListener('abort', abortUpstream)
   }
 }
 

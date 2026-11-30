@@ -1,5 +1,6 @@
 import { createFilterProcessor, ORIGINAL_FILTER_ID } from './filters'
 import type { PhotoAdjustments } from './filters'
+import { isPhotoReadyForExport } from './export-readiness'
 
 export type StripFormat = '2x6' | '6x2' | '4x6' | '6x4' | 'square' | '4x5' | '9x16' | 'custom'
 export type StripCategory = 'Classic strips' | 'Instant film' | 'Photo grids' | 'Romantic' | 'Keepsakes'
@@ -549,6 +550,9 @@ export async function renderPhotoStrip(
   const template = STRIP_TEMPLATES.find((item) => item.id === templateId)
   if (!template) throw new Error('That composition template is no longer available. Choose another layout.')
   if (photos.length > template.slots) throw new Error(`This template holds up to ${template.slots} photos. Remove a photo or choose a larger layout.`)
+  if (photos.some((photo) => !isPhotoReadyForExport(photo))) {
+    throw new Error('Advanced photo effects must finish successfully before the strip can be exported.')
+  }
 
   const format = options.format || template.format
   const { width, height } = getStripCanvasDimensions(format, outputWidth, options.customWidthIn, options.customHeightIn)

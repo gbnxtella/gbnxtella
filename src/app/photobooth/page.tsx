@@ -39,6 +39,7 @@ import type { FilterCategory, PhotoAdjustments } from '@/lib/photobooth/filters'
 import { processCapturedPhoto } from '@/lib/photobooth/effects-api'
 import { STRIP_TEMPLATES } from '@/lib/photobooth/strip'
 import type { StripPhoto } from '@/lib/photobooth/strip'
+import { isPhotoReadyForExport } from '@/lib/photobooth/export-readiness'
 
 type Photo = StripPhoto
 type FacingMode = 'user' | 'environment'
@@ -229,6 +230,7 @@ export default function PhotoBoothPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [stripPhotoIds, setStripPhotoIds] = useState<string[]>([])
   const [exportError, setExportError] = useState('')
+  const [advancedProcessingConsent, setAdvancedProcessingConsent] = useState(false)
 
   const editingPhoto = useMemo(() => photos.find((photo) => photo.id === editingId) ?? null, [editingId, photos])
   const selectedFilter = FILTER_CATALOG.find((filter) => filter.id === selectedFilterId)
@@ -250,6 +252,17 @@ export default function PhotoBoothPage() {
   }, [])
 
   const processAdvancedPhoto = useCallback((photoId: string, sourceData: string, effectId: string, effectIntensity: number) => {
+    if (!advancedProcessingConsent) {
+      setPhotos((current) => current.map((photo) => photo.id === photoId && photo.advancedEffectId === effectId
+        ? {
+            ...photo,
+            processingStatus: 'error',
+            processingError: 'Allow photo processing in Advanced filters before retrying this effect.',
+          }
+        : photo))
+      return
+    }
+
     cancelPhotoProcessing(photoId)
     const controller = new AbortController()
     photoProcessingRef.current.set(photoId, controller)
@@ -257,7 +270,7 @@ export default function PhotoBoothPage() {
       ? { ...photo, processingStatus: 'pending', processingError: undefined }
       : photo))
 
-    void processCapturedPhoto(sourceData, effectId, effectIntensity, controller.signal)
+    void processCapturedPhoto(sourceData, effectId, effectIntensity, advancedProcessingConsent, controller.signal)
       .then((processedData) => {
         if (controller.signal.aborted) return
         setPhotos((current) => current.map((photo) => photo.id === photoId && photo.advancedEffectId === effectId
@@ -278,7 +291,7 @@ export default function PhotoBoothPage() {
       .finally(() => {
         if (photoProcessingRef.current.get(photoId) === controller) photoProcessingRef.current.delete(photoId)
       })
-  }, [cancelPhotoProcessing])
+  }, [advancedProcessingConsent, cancelPhotoProcessing])
 
   useEffect(() => {
     processorRef.current = createFilterProcessor()
@@ -373,6 +386,7 @@ export default function PhotoBoothPage() {
       await video.play()
       if (requestId !== cameraRequestRef.current) {
         stream.getTracks().forEach((track) => track.stop())
+        if (video.srcObject === stream) video.srcObject = null
         return
       }
       for (const track of stream.getVideoTracks()) {
@@ -392,8 +406,10 @@ export default function PhotoBoothPage() {
       setCameraBusy(false)
     } catch (error) {
       if (requestId !== cameraRequestRef.current) return
-      streamRef.current?.getTracks().forEach((track) => track.stop())
+      const failedStream = streamRef.current
+      failedStream?.getTracks().forEach((track) => track.stop())
       streamRef.current = null
+      if (videoRef.current?.srcObject === failedStream) videoRef.current.srcObject = null
       setCameraError(cameraErrorMessage(error, mode))
       setCameraBusy(false)
     }
@@ -726,6 +742,13 @@ export default function PhotoBoothPage() {
 
   const downloadPhoto = async (photo: Photo) => {
     setExportError('')
+    if (!isPhotoReadyForExport(photo)) {
+      setExportError(photo.processingStatus === 'pending'
+        ? 'Wait for the advanced effect to finish before downloading this photo.'
+        : 'Retry the advanced effect or switch this photo to Original before downloading.')
+      return
+    }
+
     try {
       const isAdvanced = photo.processingType === 'advanced'
       const imageData = isAdvanced ? photo.data : photo.originalData ?? photo.data
@@ -1027,6 +1050,7 @@ export default function PhotoBoothPage() {
           <FilterLibrary
             selectedFilterId={selectedFilterId}
             intensity={intensity}
+            adjustments={adjustments}
             favorites={favorites}
             recentFilters={recentFilters}
             activeCategory={activeCategory}
@@ -1037,6 +1061,8 @@ export default function PhotoBoothPage() {
             onCategoryChange={setActiveCategory}
             onSearchChange={setSearch}
             onReset={resetFilter}
+            advancedProcessingConsent={advancedProcessingConsent}
+            onAdvancedProcessingConsentChange={setAdvancedProcessingConsent}
             cameraActive={cameraActive}
             cameraBusy={cameraBusy}
             cameraError={cameraError}
@@ -1115,7 +1141,15 @@ export default function PhotoBoothPage() {
                         </div>
                       )}
                       <div className="flex items-center justify-between px-1">
-                        <button type="button" onClick={() => void downloadPhoto(photo)} aria-label="Download photo" className="grid h-11 w-11 place-items-center text-gold-400"><Download className="h-4 w-4" /></button>
+                        <button
+                          type="button"
+                          onClick={() => void downloadPhoto(photo)}
+                          aria-label={isPhotoReadyForExport(photo) ? 'Download photo' : 'Download unavailable until the advanced effect is ready'}
+                          disabled={!isPhotoReadyForExport(photo)}
+                          className="grid h-11 w-11 place-items-center text-gold-400 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Download className="h-4 w-4" />
+                        </button>
                         <button type="button" onClick={() => removePhoto(photo.id)} aria-label="Delete photo" className="grid h-11 w-11 place-items-center text-pink-100"><Trash2 className="h-4 w-4" /></button>
                       </div>
                       <button type="button" onClick={() => setStripPhotoIds((current) => current.includes(photo.id) ? current.filter((id) => id !== photo.id) : current.length < 9 ? [...current, photo.id] : current)} aria-pressed={selected} disabled={atLimit} className={`min-h-11 w-full border-t border-gold-400/15 px-2 text-xs disabled:opacity-40 ${selected ? 'bg-gold-400/10 text-gold-400' : 'text-lavender-300'}`}>

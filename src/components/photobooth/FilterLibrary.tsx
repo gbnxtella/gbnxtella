@@ -9,12 +9,13 @@ import {
   createFilterProcessor,
   createFilterSample,
 } from '@/lib/photobooth/filters'
-import type { FilterCategory, FilterPreset } from '@/lib/photobooth/filters'
+import type { FilterCategory, FilterPreset, PhotoAdjustments } from '@/lib/photobooth/filters'
 import { getPhotoEffectsCatalog } from '@/lib/photobooth/effects-api'
 
 type FilterLibraryProps = {
   selectedFilterId: string
   intensity: number
+  adjustments: PhotoAdjustments
   favorites: string[]
   recentFilters: string[]
   activeCategory: FilterCategory | 'All' | 'Favorites' | 'Recent'
@@ -25,6 +26,8 @@ type FilterLibraryProps = {
   onCategoryChange: (category: FilterCategory | 'All' | 'Favorites' | 'Recent') => void
   onSearchChange: (value: string) => void
   onReset: () => void
+  advancedProcessingConsent: boolean
+  onAdvancedProcessingConsentChange: (consent: boolean) => void
   cameraActive: boolean
   cameraBusy: boolean
   cameraError: string
@@ -82,6 +85,7 @@ function LiveFilterThumbnail({
 export function FilterLibrary({
   selectedFilterId,
   intensity,
+  adjustments,
   favorites,
   recentFilters,
   activeCategory,
@@ -92,6 +96,8 @@ export function FilterLibrary({
   onCategoryChange,
   onSearchChange,
   onReset,
+  advancedProcessingConsent,
+  onAdvancedProcessingConsentChange,
   cameraActive,
   cameraBusy,
   cameraError,
@@ -230,7 +236,15 @@ export function FilterLibrary({
           context.restore()
 
           if (viewMode === 'single' && singlePreviewRef.current) {
-            processor.render(frame, singlePreviewRef.current, livePreviewFilterId ?? ORIGINAL_FILTER_ID, 1, 320, 41)
+            processor.render(
+              frame,
+              singlePreviewRef.current,
+              livePreviewFilterId ?? ORIGINAL_FILTER_ID,
+              intensity / 100,
+              320,
+              41,
+              adjustments,
+            )
           } else if (liveFilters) {
             for (const filter of liveFilters) {
               if (filter.processingType === 'advanced') continue
@@ -254,7 +268,7 @@ export function FilterLibrary({
 
     animationFrame = window.requestAnimationFrame(draw)
     return () => window.cancelAnimationFrame(animationFrame)
-  }, [cameraActive, cameraVideo, liveFilters, livePreviewFilterId, mirrorPreview, viewMode])
+  }, [adjustments, cameraActive, cameraVideo, intensity, liveFilters, livePreviewFilterId, mirrorPreview, viewMode])
 
   return (
     <section aria-labelledby="filters-heading" className="space-y-4">
@@ -379,6 +393,18 @@ export function FilterLibrary({
       {activeCategory === 'Advanced' && (
         <div className="space-y-1 rounded-xl border border-gold-400/20 bg-plum-900/50 px-4 py-3">
           <p className="text-sm text-ivory-50">Advanced effects are applied after capture, never to the live camera.</p>
+          <label className="flex min-h-11 items-center gap-3 py-2 text-xs text-lavender-300">
+            <input
+              type="checkbox"
+              checked={advancedProcessingConsent}
+              onChange={(event) => onAdvancedProcessingConsentChange(event.currentTarget.checked)}
+              className="h-4 w-4 accent-[#D6B56D]"
+            />
+            <span>
+              I agree to send selected photos to the configured processing service for advanced effects.
+              Standard browser filters stay on this device.
+            </span>
+          </label>
           {advancedFilters.map((filter) => (
             <p key={filter.id} className="text-xs text-lavender-300">
               {filter.name}: {filter.available ? 'Ready' : `Unavailable — ${filter.unavailableReason}`}
@@ -490,6 +516,7 @@ export function FilterLibrary({
             const favorite = favorites.includes(filter.id)
             const advanced = filter.processingType === 'advanced'
             const unavailable = advanced && filter.available === false
+            const consentRequired = advanced && !advancedProcessingConsent
             const showLivePreview = !advanced && viewMode === 'grid' && cameraActive && cameraFrameReady
             return (
               <div
@@ -502,10 +529,10 @@ export function FilterLibrary({
                 <button
                   type="button"
                   onClick={() => onSelect(filter.id)}
-                  disabled={unavailable}
+                  disabled={unavailable || consentRequired}
                   aria-label={unavailable
                     ? `${filter.name} unavailable: ${filter.unavailableReason ?? 'The Python effect is unavailable.'}`
-                    : `Select ${filter.name} filter${advanced ? ', applied after capture' : ''}`}
+                    : `Select ${filter.name} filter${advanced ? ', applied after capture' : ''}${consentRequired ? ', consent required first' : ''}`}
                   aria-pressed={selected}
                   className="relative block aspect-video w-full overflow-hidden rounded-[inherit] focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 disabled:cursor-not-allowed"
                 >
@@ -514,7 +541,7 @@ export function FilterLibrary({
                       <span className="flex flex-col items-center gap-1">
                         <Sparkles aria-hidden="true" className="h-5 w-5 text-gold-300" />
                         <span className="text-[10px] font-medium text-ivory-50 sm:text-xs">
-                          {unavailable ? 'Unavailable' : 'After capture'}
+                          {unavailable ? 'Unavailable' : consentRequired ? 'Consent required' : 'After capture'}
                         </span>
                       </span>
                     </span>
