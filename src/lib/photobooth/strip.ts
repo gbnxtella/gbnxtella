@@ -1,6 +1,7 @@
 import { createFilterProcessor, ORIGINAL_FILTER_ID } from './filters'
 import type { PhotoAdjustments } from './filters'
 import { isPhotoReadyForExport } from './export-readiness'
+import { getPhotoRenderSource } from './photo-render-source'
 
 export type StripFormat = '2x6' | '6x2' | '4x6' | '6x4' | 'square' | '4x5' | '9x16' | 'custom'
 export type StripCategory = 'Classic strips' | 'Instant film' | 'Photo grids' | 'Romantic' | 'Keepsakes'
@@ -585,7 +586,7 @@ export async function renderPhotoStrip(
   const rects = photoRects(template, template.slots, width, contentTop, contentBottom, options.frameSpacing)
   const images = await Promise.all(photos.map(async (photo) => ({
     photo,
-    image: await loadImage(photo.processingType === 'advanced' ? photo.data : photo.originalData ?? photo.data),
+    image: await loadImage(getPhotoRenderSource(photo)),
   })))
   const processor = createFilterProcessor()
 

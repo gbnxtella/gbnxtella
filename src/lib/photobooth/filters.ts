@@ -97,6 +97,9 @@ const groups: ReadonlyArray<{
     names: [
       'Natural Glow', 'Soft Skin', 'Peach Glow', 'Porcelain',
       'Warm Portrait', 'Rosy Portrait', 'Soft Highlights', 'Airbrushed',
+      'Silver Moon', 'Velvet Rose', 'Champagne Glow', 'Plum Haze',
+      'Midnight Teal', 'Amber Noir', 'Icy Blue', 'Olive Film',
+      'Candy Pop', 'Retro Candy', 'Soft Editorial', 'Luminous Portrait',
     ],
   },
   {
@@ -467,7 +470,7 @@ export const ADVANCED_FILTERS: readonly FilterPreset[] = [
     processingType: 'advanced',
     advancedEffectId: 'portrait-enhance',
     available: false,
-    unavailableReason: 'Checking the Python effects service.',
+    unavailableReason: 'Server image processing is disabled; this effect is not available in local-only mode.',
     brightness: 1,
     contrast: 1,
     saturation: 1,
@@ -486,7 +489,7 @@ export const ADVANCED_FILTERS: readonly FilterPreset[] = [
     processingType: 'advanced',
     advancedEffectId: 'skin-smooth',
     available: false,
-    unavailableReason: 'Checking the Python effects service.',
+    unavailableReason: 'Server image processing is disabled; this effect is not available in local-only mode.',
     brightness: 1,
     contrast: 1,
     saturation: 1,
@@ -505,7 +508,7 @@ export const ADVANCED_FILTERS: readonly FilterPreset[] = [
     processingType: 'advanced',
     advancedEffectId: 'face-lighting',
     available: false,
-    unavailableReason: 'Checking the Python effects service.',
+    unavailableReason: 'Server image processing is disabled; this effect is not available in local-only mode.',
     brightness: 1,
     contrast: 1,
     saturation: 1,
@@ -522,6 +525,30 @@ export const FILTER_CATALOG: readonly FilterPreset[] = [...FILTERS, ...ADVANCED_
 
 export const ORIGINAL_FILTER_ID = 'original'
 export const FILTER_COUNT = FILTERS.length
+
+type LocalFilterCategory = Exclude<FilterCategory, 'Advanced'>
+export type FilterCategoryOption = 'All' | LocalFilterCategory | 'Favorites' | 'Recent'
+
+export const FILTER_CATEGORY_OPTIONS: readonly FilterCategoryOption[] = [
+  'All',
+  ...FILTER_CATEGORIES.filter((category): category is LocalFilterCategory => category !== 'Advanced'),
+  'Favorites',
+  'Recent',
+]
+
+const DOCK_FILTER_IDS = [ORIGINAL_FILTER_ID, ...FILTERS.map((filter) => filter.id)]
+
+export function getAdjacentFilterId(currentFilterId: string, direction: -1 | 1): string {
+  const currentIndex = DOCK_FILTER_IDS.indexOf(currentFilterId)
+  if (currentIndex < 0) {
+    return direction === 1
+      ? DOCK_FILTER_IDS[1] ?? ORIGINAL_FILTER_ID
+      : DOCK_FILTER_IDS[DOCK_FILTER_IDS.length - 1] ?? ORIGINAL_FILTER_ID
+  }
+
+  const nextIndex = (currentIndex + direction + DOCK_FILTER_IDS.length) % DOCK_FILTER_IDS.length
+  return DOCK_FILTER_IDS[nextIndex] ?? ORIGINAL_FILTER_ID
+}
 
 export function getFilter(filterId: string): FilterPreset | undefined {
   return FILTERS.find((filter) => filter.id === filterId)

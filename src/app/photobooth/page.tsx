@@ -1,12 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
   Aperture,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   CopyPlus,
   Download,
   Eye,
@@ -17,6 +19,7 @@ import {
   ImagePlus,
   Images,
   Maximize2,
+  Pencil,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -29,30 +32,51 @@ import { Navigation } from '@/components/shared/Navigation'
 import { FilterLibrary } from '@/components/photobooth/FilterLibrary'
 import { ProcessedPhoto } from '@/components/photobooth/ProcessedPhoto'
 import { StripComposer } from '@/components/photobooth/StripComposer'
+import { drawFaceAccessory } from '@/lib/photobooth/face-effects'
+import type { FaceAccessoryId, FaceLandmark } from '@/lib/photobooth/face-effects'
 import {
   DEFAULT_PHOTO_ADJUSTMENTS,
-  FILTER_CATALOG,
+  FILTERS,
+  getAdjacentFilterId,
   ORIGINAL_FILTER_ID,
   createFilterProcessor,
 } from '@/lib/photobooth/filters'
-import type { FilterCategory, PhotoAdjustments } from '@/lib/photobooth/filters'
-import { processCapturedPhoto } from '@/lib/photobooth/effects-api'
+import type { FilterCategoryOption, PhotoAdjustments } from '@/lib/photobooth/filters'
+import { hasRequiredLocalVisionResults } from '@/lib/photobooth/local-vision'
+import type { LocalVisionSession, PersonMask } from '@/lib/photobooth/local-vision'
+import type { PersonBackgroundComposer, PersonBackgroundId } from '@/lib/photobooth/person-background'
 import { STRIP_TEMPLATES } from '@/lib/photobooth/strip'
 import type { StripPhoto } from '@/lib/photobooth/strip'
-import { isPhotoReadyForExport } from '@/lib/photobooth/export-readiness'
 
 type Photo = StripPhoto
 type FacingMode = 'user' | 'environment'
 type ModalName = 'camera' | 'filters' | 'collection' | 'editor' | null
 type PreviewRatio = 'preview' | '4:3' | '16:9' | '1:1'
-type ProcessingFilter = {
-  processingType?: 'realtime' | 'advanced'
-  advancedEffectId?: string
+type FaceEffectSelection = 'none' | `face-${FaceAccessoryId}`
+type BackgroundEffectSelection = 'none' | PersonBackgroundId
+type VisionResults = {
+  faceLandmarks: readonly FaceLandmark[] | null
+  personMask: PersonMask | null
 }
-
 const FAVORITES_KEY = 'ella-photobooth-favorites'
 const RECENTS_KEY = 'ella-photobooth-recent-filters'
 const MAX_PHOTOS = 12
+const FACE_EFFECT_OPTIONS: ReadonlyArray<{ id: FaceEffectSelection; name: string }> = [
+  { id: 'none', name: 'None' },
+  { id: 'face-cat-ears', name: 'Cat ears' },
+  { id: 'face-bunny-ears', name: 'Bunny ears' },
+  { id: 'face-crown', name: 'Crown' },
+  { id: 'face-dog-nose', name: 'Dog nose' },
+  { id: 'face-heart-glasses', name: 'Heart glasses' },
+  { id: 'face-sparkles', name: 'Sparkles' },
+]
+const BACKGROUND_EFFECT_OPTIONS: ReadonlyArray<{ id: BackgroundEffectSelection; name: string }> = [
+  { id: 'none', name: 'None' },
+  { id: 'background-rose-studio', name: 'Rose studio' },
+  { id: 'background-lavender-studio', name: 'Lavender studio' },
+  { id: 'background-soft-focus', name: 'Soft focus' },
+]
+const EMPTY_VISION_RESULTS: VisionResults = { faceLandmarks: null, personMask: null }
 const ADJUSTMENT_CONTROLS: ReadonlyArray<{
   key: keyof PhotoAdjustments
   label: string
@@ -91,6 +115,120 @@ function cameraErrorMessage(error: unknown, requestedMode: FacingMode): string {
   return 'The camera could not be started. Check the connection and permissions, then try again.'
 }
 
+function drawCroppedFrame(
+  context: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  cropX: number,
+  cropY: number,
+  cropWidth: number,
+  cropHeight: number,
+  mirror: boolean,
+): void {
+  if (mirror) {
+    context.save()
+    context.translate(cropWidth, 0)
+    context.scale(-1, 1)
+  }
+  context.drawImage(source, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight)
+  if (mirror) context.restore()
+}
+
+function drawCaptureDecorations(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  flashEnabled: boolean,
+  cameraOverlay: 'none' | 'hearts' | 'sparkles' | 'flowers',
+): void {
+  if (flashEnabled) {
+    const flash = context.createRadialGradient(width / 2, height / 2, width * 0.06, width / 2, height / 2, width * 0.78)
+    flash.addColorStop(0, 'rgba(255,251,238,.36)')
+    flash.addColorStop(1, 'rgba(255,241,209,.04)')
+    context.fillStyle = flash
+    context.fillRect(0, 0, width, height)
+  }
+  if (cameraOverlay === 'none') return
+
+  context.save()
+  context.globalAlpha = 0.72
+  for (let index = 0; index < 10; index += 1) {
+    const x = width * (0.08 + ((index * 19) % 84) / 100)
+    const y = height * (0.12 + ((index * 31) % 68) / 100)
+    const size = Math.max(12, Math.round(Math.min(width, height) * 0.018))
+    if (cameraOverlay === 'hearts') {
+      context.fillStyle = '#f1b0c2'
+      context.beginPath()
+      context.arc(x - size * 0.32, y, size * 0.38, 0, Math.PI * 2)
+      context.arc(x + size * 0.32, y, size * 0.38, 0, Math.PI * 2)
+      context.fill()
+      context.beginPath()
+      context.moveTo(x - size * 0.62, y)
+      context.lineTo(x, y + size * 0.9)
+      context.lineTo(x + size * 0.62, y)
+      context.closePath()
+      context.fill()
+    } else if (cameraOverlay === 'sparkles') {
+      context.strokeStyle = '#d6b56d'
+      context.lineWidth = Math.max(2, size * 0.12)
+      context.beginPath()
+      context.moveTo(x - size, y)
+      context.lineTo(x + size, y)
+      context.moveTo(x, y - size)
+      context.lineTo(x, y + size)
+      context.stroke()
+    } else {
+      context.fillStyle = '#f1d9c8'
+      context.strokeStyle = '#d6b56d'
+      context.lineWidth = Math.max(1, size * 0.08)
+      for (let petal = 0; petal < 5; petal += 1) {
+        const angle = (petal / 5) * Math.PI * 2
+        context.beginPath()
+        context.arc(x + Math.cos(angle) * size * 0.45, y + Math.sin(angle) * size * 0.45, size * 0.28, 0, Math.PI * 2)
+        context.fill()
+        context.stroke()
+      }
+    }
+  }
+  context.restore()
+}
+
+function renderLocalEffects(
+  source: CanvasImageSource,
+  destination: HTMLCanvasElement,
+  faceEffect: FaceEffectSelection,
+  backgroundEffect: BackgroundEffectSelection,
+  results: VisionResults,
+  composerRef: { current: PersonBackgroundComposer | null },
+  width: number,
+  height: number,
+): void {
+  if (destination.width !== width) destination.width = width
+  if (destination.height !== height) destination.height = height
+
+  if (backgroundEffect !== 'none' && results.personMask) {
+    const composer = composerRef.current
+    if (!composer) throw new Error('The local background effect is still preparing.')
+    composer.render(source, results.personMask, backgroundEffect, destination)
+  } else {
+    const context = destination.getContext('2d')
+    if (!context) throw new Error('The browser could not prepare the local effects preview.')
+    context.clearRect(0, 0, width, height)
+    context.drawImage(source, 0, 0, width, height)
+  }
+
+  if (faceEffect !== 'none' && results.faceLandmarks) {
+    const context = destination.getContext('2d')
+    if (!context) throw new Error('The browser could not prepare the local effects preview.')
+    drawFaceAccessory(
+      context,
+      results.faceLandmarks,
+      faceEffect.slice('face-'.length) as FaceAccessoryId,
+      width,
+      height,
+    )
+  }
+}
+
 function loadImage(data: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()
@@ -109,25 +247,19 @@ function downloadBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function isAdvancedFilter(filter: unknown): boolean {
-  return typeof filter === 'object' && filter !== null && (filter as ProcessingFilter).processingType === 'advanced'
-}
-
-function advancedEffectIdFor(filter: unknown): string | undefined {
-  return isAdvancedFilter(filter) ? (filter as ProcessingFilter).advancedEffectId : undefined
-}
-
 function PhotoBoothModal({
   open,
   title,
   onClose,
   className = '',
+  id,
   children,
 }: {
   open: boolean
   title: string
   onClose: () => void
   className?: string
+  id?: string
   children: ReactNode
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
@@ -139,6 +271,29 @@ function PhotoBoothModal({
     panelRef.current?.focus()
     return () => previous?.focus()
   }, [open])
+
+  const keepFocusInside = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return
+    const panel = panelRef.current
+    if (!panel) return
+    const focusable = Array.from(panel.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((element) => element.getAttribute('aria-hidden') !== 'true' && element.getClientRects().length > 0)
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (!first || !last) {
+      event.preventDefault()
+      panel.focus()
+      return
+    }
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
 
   return (
     <AnimatePresence>
@@ -156,10 +311,12 @@ function PhotoBoothModal({
         >
           <motion.div
             ref={panelRef}
+            id={id}
             role="dialog"
             aria-modal="true"
             aria-label={title}
             tabIndex={-1}
+            onKeyDown={keepFocusInside}
             initial={reduceMotion ? false : { opacity: 0, y: 20, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reduceMotion ? undefined : { opacity: 0, y: 12, scale: 0.985 }}
@@ -188,12 +345,14 @@ function PhotoBoothModal({
 export default function PhotoBoothPage() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const stageCanvasRef = useRef<HTMLCanvasElement>(null)
+  const effectCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const processorRef = useRef<ReturnType<typeof createFilterProcessor> | null>(null)
+  const visionSessionRef = useRef<LocalVisionSession | null>(null)
+  const backgroundComposerRef = useRef<PersonBackgroundComposer | null>(null)
+  const visionResultsRef = useRef<VisionResults>(EMPTY_VISION_RESULTS)
   const cameraRequestRef = useRef(0)
   const flashTimeoutRef = useRef<number | null>(null)
-  const photoProcessingRef = useRef(new Map<string, AbortController>())
-  const scheduledProcessingRef = useRef<{ photoId: string; timeoutId: number } | null>(null)
 
   const [cameraActive, setCameraActive] = useState(false)
   const [cameraBusy, setCameraBusy] = useState(false)
@@ -214,13 +373,19 @@ export default function PhotoBoothPage() {
   const [previewRatio, setPreviewRatio] = useState<PreviewRatio>('preview')
   const [stripTemplateId, setStripTemplateId] = useState('classic-vintage')
   const [cameraOverlay, setCameraOverlay] = useState<'none' | 'hearts' | 'sparkles' | 'flowers'>('none')
+  const [faceEffect, setFaceEffect] = useState<FaceEffectSelection>('none')
+  const [backgroundEffect, setBackgroundEffect] = useState<BackgroundEffectSelection>('none')
+  const [localVisionStatus, setLocalVisionStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [localVisionHasResults, setLocalVisionHasResults] = useState(false)
+  const [localVisionError, setLocalVisionError] = useState('')
+  const [localVisionRetry, setLocalVisionRetry] = useState(0)
   const [burstRemaining, setBurstRemaining] = useState(0)
 
   const [selectedFilterId, setSelectedFilterId] = useState(ORIGINAL_FILTER_ID)
   const [intensity, setIntensity] = useState(100)
   const [adjustments, setAdjustments] = useState<PhotoAdjustments>(DEFAULT_PHOTO_ADJUSTMENTS)
   const [showOriginal, setShowOriginal] = useState(false)
-  const [activeCategory, setActiveCategory] = useState<FilterCategory | 'All' | 'Favorites' | 'Recent'>('All')
+  const [activeFilterCategory, setActiveFilterCategory] = useState<FilterCategoryOption>('All')
   const [search, setSearch] = useState('')
   const [favorites, setFavorites] = useState<string[]>([])
   const [recentFilters, setRecentFilters] = useState<string[]>([])
@@ -230,68 +395,16 @@ export default function PhotoBoothPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [stripPhotoIds, setStripPhotoIds] = useState<string[]>([])
   const [exportError, setExportError] = useState('')
-  const [advancedProcessingConsent, setAdvancedProcessingConsent] = useState(false)
 
   const editingPhoto = useMemo(() => photos.find((photo) => photo.id === editingId) ?? null, [editingId, photos])
-  const selectedFilter = FILTER_CATALOG.find((filter) => filter.id === selectedFilterId)
-
-  const cancelPhotoProcessing = useCallback((photoId?: string) => {
-    if (photoId) {
-      photoProcessingRef.current.get(photoId)?.abort()
-      photoProcessingRef.current.delete(photoId)
-    } else {
-      for (const controller of photoProcessingRef.current.values()) controller.abort()
-      photoProcessingRef.current.clear()
-    }
-
-    const scheduled = scheduledProcessingRef.current
-    if (scheduled && (!photoId || scheduled.photoId === photoId)) {
-      window.clearTimeout(scheduled.timeoutId)
-      scheduledProcessingRef.current = null
-    }
-  }, [])
-
-  const processAdvancedPhoto = useCallback((photoId: string, sourceData: string, effectId: string, effectIntensity: number) => {
-    if (!advancedProcessingConsent) {
-      setPhotos((current) => current.map((photo) => photo.id === photoId && photo.advancedEffectId === effectId
-        ? {
-            ...photo,
-            processingStatus: 'error',
-            processingError: 'Allow photo processing in Advanced filters before retrying this effect.',
-          }
-        : photo))
-      return
-    }
-
-    cancelPhotoProcessing(photoId)
-    const controller = new AbortController()
-    photoProcessingRef.current.set(photoId, controller)
-    setPhotos((current) => current.map((photo) => photo.id === photoId && photo.advancedEffectId === effectId
-      ? { ...photo, processingStatus: 'pending', processingError: undefined }
-      : photo))
-
-    void processCapturedPhoto(sourceData, effectId, effectIntensity, advancedProcessingConsent, controller.signal)
-      .then((processedData) => {
-        if (controller.signal.aborted) return
-        setPhotos((current) => current.map((photo) => photo.id === photoId && photo.advancedEffectId === effectId
-          ? { ...photo, data: processedData, processingStatus: 'complete', processingError: undefined }
-          : photo))
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        setPhotos((current) => current.map((photo) => photo.id === photoId && photo.advancedEffectId === effectId
-          ? {
-              ...photo,
-              data: photo.originalData ?? photo.data,
-              processingStatus: 'error',
-              processingError: error instanceof Error ? error.message : 'The advanced effect could not be applied.',
-            }
-          : photo))
-      })
-      .finally(() => {
-        if (photoProcessingRef.current.get(photoId) === controller) photoProcessingRef.current.delete(photoId)
-      })
-  }, [advancedProcessingConsent, cancelPhotoProcessing])
+  const selectedFilter = FILTERS.find((filter) => filter.id === selectedFilterId)
+  const selectedFilterLabel = selectedFilterId === ORIGINAL_FILTER_ID ? 'Original' : selectedFilter?.name ?? 'Saved effect'
+  const needsFaceLandmarks = faceEffect !== 'none'
+  const needsPersonSegmentation = backgroundEffect !== 'none'
+  const localEffectsActive = needsFaceLandmarks || needsPersonSegmentation
+  const localVisionCanCapture = showOriginal || !localEffectsActive || (
+    localVisionStatus === 'ready' && localVisionHasResults
+  )
 
   useEffect(() => {
     processorRef.current = createFilterProcessor()
@@ -311,9 +424,8 @@ export default function PhotoBoothPage() {
       streamRef.current?.getTracks().forEach((track) => track.stop())
       streamRef.current = null
       if (flashTimeoutRef.current !== null) window.clearTimeout(flashTimeoutRef.current)
-      cancelPhotoProcessing()
     }
-  }, [cancelPhotoProcessing])
+  }, [])
 
   useEffect(() => {
     if (!preferencesLoaded) return
@@ -341,6 +453,65 @@ export default function PhotoBoothPage() {
     }).catch(() => setCameraDevices([]))
   }, [cameraActive])
 
+  useEffect(() => {
+    if (!needsFaceLandmarks && !needsPersonSegmentation) {
+      visionSessionRef.current?.close()
+      visionSessionRef.current = null
+      backgroundComposerRef.current = null
+      visionResultsRef.current = EMPTY_VISION_RESULTS
+      setLocalVisionStatus('idle')
+      setLocalVisionHasResults(false)
+      setLocalVisionError('')
+      return
+    }
+
+    let disposed = false
+    let createdSession: LocalVisionSession | null = null
+    visionSessionRef.current?.close()
+    visionSessionRef.current = null
+    backgroundComposerRef.current = null
+    visionResultsRef.current = EMPTY_VISION_RESULTS
+    setLocalVisionStatus('loading')
+    setLocalVisionHasResults(false)
+    setLocalVisionError('')
+
+    void import('@/lib/photobooth/local-vision').then(async ({ LocalVisionSession }) => {
+      if (disposed) return null
+      if (needsPersonSegmentation) {
+        const { PersonBackgroundComposer } = await import('@/lib/photobooth/person-background')
+        if (disposed) return null
+        backgroundComposerRef.current = new PersonBackgroundComposer()
+      }
+      return LocalVisionSession.create({
+        faceLandmarks: needsFaceLandmarks,
+        personSegmentation: needsPersonSegmentation,
+      })
+    }).then((session) => {
+      if (!session) return
+      createdSession = session
+      if (disposed) {
+        session.close()
+        return
+      }
+      visionSessionRef.current = session
+      setLocalVisionStatus('ready')
+    }).catch((error: unknown) => {
+      if (disposed) return
+      setLocalVisionStatus('error')
+      setLocalVisionError(
+        error instanceof Error
+          ? `Local effects could not start: ${error.message}`
+          : 'Local effects could not start. Check your connection and retry.',
+      )
+    })
+
+    return () => {
+      disposed = true
+      createdSession?.close()
+      if (visionSessionRef.current === createdSession) visionSessionRef.current = null
+    }
+  }, [localVisionRetry, needsFaceLandmarks, needsPersonSegmentation])
+
   const stopCamera = useCallback(() => {
     cameraRequestRef.current += 1
     const stream = streamRef.current
@@ -350,6 +521,8 @@ export default function PhotoBoothPage() {
     setCameraActive(false)
     setCameraBusy(false)
     setCountdown(null)
+    visionResultsRef.current = EMPTY_VISION_RESULTS
+    setLocalVisionHasResults(false)
   }, [])
 
   const startCamera = useCallback(async (mode: FacingMode = facingMode, deviceId?: string) => {
@@ -398,6 +571,8 @@ export default function PhotoBoothPage() {
           if (videoRef.current) videoRef.current.srcObject = null
           setCameraActive(false)
           setCameraBusy(false)
+          visionResultsRef.current = EMPTY_VISION_RESULTS
+          setLocalVisionHasResults(false)
           setCameraError('The camera stream was interrupted. Reconnect it and start the camera again.')
         }
       }
@@ -419,9 +594,9 @@ export default function PhotoBoothPage() {
     if (!cameraActive || activeModal === 'filters' || editingPhoto || !videoRef.current || !stageCanvasRef.current || !processorRef.current) return
     let frame = 0
     let lastDraw = 0
-    const activeFilter = FILTER_CATALOG.find((filter) => filter.id === selectedFilterId)
+    let lastInference = Number.NEGATIVE_INFINITY
+    const activeFilter = FILTERS.find((filter) => filter.id === selectedFilterId)
     const activeEffect = activeFilter?.effect
-    const advancedFilterSelected = isAdvancedFilter(activeFilter)
     const expensiveEffect = ['fisheye', 'kaleidoscope', 'sketch', 'cartoon', 'chromatic', 'glitch', 'vhs'].includes(activeEffect ?? '')
     const previewSize = expensiveEffect ? 480 : 560
     const frameInterval = 1000 / 30
@@ -432,11 +607,48 @@ export default function PhotoBoothPage() {
       if (!video || !canvas || !processor) return
       if (timestamp - lastDraw >= frameInterval && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         try {
+          if (
+            localEffectsActive &&
+            localVisionStatus === 'ready' &&
+            timestamp - lastInference >= 100
+          ) {
+            const session = visionSessionRef.current
+            if (session) {
+              const results: VisionResults = {
+                faceLandmarks: needsFaceLandmarks ? session.detectFace(video, timestamp) : null,
+                personMask: needsPersonSegmentation ? session.segmentPerson(video, timestamp) : null,
+              }
+              visionResultsRef.current = results
+              setLocalVisionHasResults(hasRequiredLocalVisionResults(
+                results.faceLandmarks,
+                results.personMask,
+                needsFaceLandmarks,
+                needsPersonSegmentation,
+              ))
+            }
+            lastInference = timestamp
+          }
+
+          let source: CanvasImageSource = video
+          if (localEffectsActive && !showOriginal) {
+            const effectCanvas = effectCanvasRef.current ?? (effectCanvasRef.current = document.createElement('canvas'))
+            renderLocalEffects(
+              video,
+              effectCanvas,
+              faceEffect,
+              backgroundEffect,
+              visionResultsRef.current,
+              backgroundComposerRef,
+              video.videoWidth,
+              video.videoHeight,
+            )
+            source = effectCanvas
+          }
           processor.render(
-            video,
+            source,
             canvas,
-            showOriginal || advancedFilterSelected ? ORIGINAL_FILTER_ID : selectedFilterId,
-            showOriginal || advancedFilterSelected ? 0 : intensity / 100,
+            showOriginal ? ORIGINAL_FILTER_ID : selectedFilterId,
+            showOriginal ? 0 : intensity / 100,
             previewSize,
             41,
             showOriginal ? DEFAULT_PHOTO_ADJUSTMENTS : adjustments,
@@ -455,24 +667,35 @@ export default function PhotoBoothPage() {
     }
     frame = window.requestAnimationFrame(draw)
     return () => window.cancelAnimationFrame(frame)
-  }, [activeModal, adjustments, cameraActive, editingPhoto, intensity, selectedFilterId, showOriginal])
+  }, [
+    activeModal,
+    adjustments,
+    backgroundEffect,
+    cameraActive,
+    editingPhoto,
+    faceEffect,
+    intensity,
+    localEffectsActive,
+    localVisionStatus,
+    needsFaceLandmarks,
+    needsPersonSegmentation,
+    selectedFilterId,
+    showOriginal,
+  ])
 
   useEffect(() => {
     if (!editingPhoto || !stageCanvasRef.current || !processorRef.current) return
     let disposed = false
-    const isAdvanced = editingPhoto.processingType === 'advanced'
     const imageData = showOriginal
       ? editingPhoto.originalData ?? editingPhoto.data
-      : isAdvanced
-        ? editingPhoto.data
-        : editingPhoto.originalData ?? editingPhoto.data
+      : editingPhoto.data
     void loadImage(imageData).then((image) => {
       if (disposed || !stageCanvasRef.current || !processorRef.current) return
       processorRef.current.render(
         image,
         stageCanvasRef.current,
-        showOriginal || isAdvanced ? ORIGINAL_FILTER_ID : editingPhoto.filterId,
-        showOriginal || isAdvanced ? 0 : editingPhoto.intensity,
+        showOriginal ? ORIGINAL_FILTER_ID : editingPhoto.filterId,
+        showOriginal ? 0 : editingPhoto.intensity,
         1500,
         41,
         showOriginal ? DEFAULT_PHOTO_ADJUSTMENTS : editingPhoto.adjustments ?? DEFAULT_PHOTO_ADJUSTMENTS,
@@ -482,67 +705,35 @@ export default function PhotoBoothPage() {
   }, [editingPhoto, showOriginal])
 
   const selectFilter = useCallback((filterId: string) => {
-    const nextFilter = FILTER_CATALOG.find((filter) => filter.id === filterId)
-    const advanced = isAdvancedFilter(nextFilter)
-    const effectId = advancedEffectIdFor(nextFilter)
+    if (filterId !== ORIGINAL_FILTER_ID && !FILTERS.some((filter) => filter.id === filterId)) return
+
     setSelectedFilterId(filterId)
     setShowOriginal(false)
     if (filterId !== ORIGINAL_FILTER_ID) {
       setRecentFilters((current) => [filterId, ...current.filter((item) => item !== filterId)].slice(0, 12))
     }
     if (editingId) {
-      const sourceData = editingPhoto?.originalData ?? editingPhoto?.data
-      cancelPhotoProcessing(editingId)
       setPhotos((current) => current.map((photo) => {
         if (photo.id !== editingId) return photo
-        const updatedPhoto: Photo = {
+        return {
           ...photo,
-          data: sourceData ?? photo.data,
           filterId,
           intensity: filterId === ORIGINAL_FILTER_ID ? 1 : intensity / 100,
-          processingType: advanced ? 'advanced' : 'realtime',
-          advancedEffectId: advanced ? effectId : undefined,
-          processingStatus: advanced ? (effectId ? 'pending' : 'error') : undefined,
-          processingError: advanced && !effectId ? 'This advanced filter is not configured for photo processing.' : undefined,
+          processingType: 'realtime',
         }
-        return updatedPhoto
       }))
-      if (advanced && effectId && sourceData) {
-        processAdvancedPhoto(editingId, sourceData, effectId, intensity / 100)
-      }
     }
     if (filterId === ORIGINAL_FILTER_ID) setIntensity(100)
-  }, [cancelPhotoProcessing, editingId, editingPhoto, intensity, processAdvancedPhoto])
+  }, [editingId, intensity])
 
   const updateIntensity = useCallback((value: number) => {
     setIntensity(value)
     if (editingId) {
-      const photo = editingPhoto
-      if (photo?.processingType === 'advanced' && photo.advancedEffectId) {
-        const sourceData = photo.originalData ?? photo.data
-        const effectId = photo.advancedEffectId
-        cancelPhotoProcessing(editingId)
-        setPhotos((current) => current.map((currentPhoto) => currentPhoto.id === editingId
-          ? {
-              ...currentPhoto,
-              data: sourceData,
-              intensity: value / 100,
-              processingStatus: 'pending',
-              processingError: undefined,
-            }
-          : currentPhoto))
-        const timeoutId = window.setTimeout(() => {
-          scheduledProcessingRef.current = null
-          processAdvancedPhoto(editingId, sourceData, effectId, value / 100)
-        }, 250)
-        scheduledProcessingRef.current = { photoId: editingId, timeoutId }
-        return
-      }
       setPhotos((current) => current.map((currentPhoto) => currentPhoto.id === editingId
         ? { ...currentPhoto, intensity: value / 100 }
         : currentPhoto))
     }
-  }, [cancelPhotoProcessing, editingId, editingPhoto, processAdvancedPhoto])
+  }, [editingId])
 
   const updateAdjustment = useCallback((key: keyof PhotoAdjustments, value: number) => {
     setAdjustments((current) => ({ ...current, [key]: value }))
@@ -579,7 +770,26 @@ export default function PhotoBoothPage() {
       setCameraError('The camera is not ready yet. Wait for the preview, then try again.')
       return
     }
-    const canvas = document.createElement('canvas')
+    if (!showOriginal && !localVisionCanCapture) {
+      setCameraError(localVisionStatus === 'error'
+        ? localVisionError
+        : 'Wait for the local camera effects to finish preparing before capturing.')
+      return
+    }
+
+    const visionResults = visionResultsRef.current
+    if (
+      !showOriginal &&
+      ((needsFaceLandmarks && !visionResults.faceLandmarks) ||
+        (needsPersonSegmentation && !visionResults.personMask))
+    ) {
+      setCameraError(needsFaceLandmarks && !visionResults.faceLandmarks
+        ? 'No face is in frame yet. Move into the camera view to capture this accessory.'
+        : 'The background effect is still preparing. Wait for the person mask, then try again.')
+      return
+    }
+
+    const originalCanvas = document.createElement('canvas')
     const sourceWidth = video.videoWidth
     const sourceHeight = video.videoHeight
     const preview = stageCanvasRef.current
@@ -593,97 +803,57 @@ export default function PhotoBoothPage() {
     } else {
       cropHeight = Math.round(sourceWidth / targetRatio)
     }
-    canvas.width = cropWidth
-    canvas.height = cropHeight
+    originalCanvas.width = cropWidth
+    originalCanvas.height = cropHeight
     const cropX = Math.round((sourceWidth - cropWidth) / 2)
     const cropY = Math.round((sourceHeight - cropHeight) / 2)
-    const context = canvas.getContext('2d')
+    const context = originalCanvas.getContext('2d')
     if (!context) {
       setCameraError('The browser could not prepare a photo. Try restarting the camera.')
       return
     }
-    if (mirrorPreview) {
-      context.save()
-      context.translate(canvas.width, 0)
-      context.scale(-1, 1)
-      context.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height)
-      context.restore()
-    } else {
-      context.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height)
-    }
-    if (flashEnabled) {
-      const flash = context.createRadialGradient(canvas.width / 2, canvas.height / 2, canvas.width * 0.06, canvas.width / 2, canvas.height / 2, canvas.width * 0.78)
-      flash.addColorStop(0, 'rgba(255,251,238,.36)')
-      flash.addColorStop(1, 'rgba(255,241,209,.04)')
-      context.fillStyle = flash
-      context.fillRect(0, 0, canvas.width, canvas.height)
-    }
-    if (cameraOverlay !== 'none') {
-      context.save()
-      context.globalAlpha = 0.72
-      for (let index = 0; index < 10; index += 1) {
-        const x = canvas.width * (0.08 + ((index * 19) % 84) / 100)
-        const y = canvas.height * (0.12 + ((index * 31) % 68) / 100)
-        const size = Math.max(12, Math.round(Math.min(canvas.width, canvas.height) * 0.018))
-        if (cameraOverlay === 'hearts') {
-          context.fillStyle = '#f1b0c2'
-          context.beginPath()
-          context.arc(x - size * 0.32, y, size * 0.38, 0, Math.PI * 2)
-          context.arc(x + size * 0.32, y, size * 0.38, 0, Math.PI * 2)
-          context.fill()
-          context.beginPath()
-          context.moveTo(x - size * 0.62, y)
-          context.lineTo(x, y + size * 0.9)
-          context.lineTo(x + size * 0.62, y)
-          context.closePath()
-          context.fill()
-        } else if (cameraOverlay === 'sparkles') {
-          context.strokeStyle = '#d6b56d'
-          context.lineWidth = Math.max(2, size * 0.12)
-          context.beginPath()
-          context.moveTo(x - size, y)
-          context.lineTo(x + size, y)
-          context.moveTo(x, y - size)
-          context.lineTo(x, y + size)
-          context.stroke()
-        } else {
-          context.fillStyle = '#f1d9c8'
-          context.strokeStyle = '#d6b56d'
-          context.lineWidth = Math.max(1, size * 0.08)
-          for (let petal = 0; petal < 5; petal += 1) {
-            const angle = (petal / 5) * Math.PI * 2
-            context.beginPath()
-            context.arc(x + Math.cos(angle) * size * 0.45, y + Math.sin(angle) * size * 0.45, size * 0.28, 0, Math.PI * 2)
-            context.fill()
-            context.stroke()
-          }
-        }
+    drawCroppedFrame(context, video, cropX, cropY, cropWidth, cropHeight, mirrorPreview)
+    drawCaptureDecorations(context, cropWidth, cropHeight, flashEnabled, cameraOverlay)
+    const originalData = originalCanvas.toDataURL('image/jpeg', 0.94)
+    let capturedData = originalData
+    if (localEffectsActive && !showOriginal) {
+      const compositeSource = document.createElement('canvas')
+      renderLocalEffects(
+        video,
+        compositeSource,
+        faceEffect,
+        backgroundEffect,
+        visionResults,
+        backgroundComposerRef,
+        sourceWidth,
+        sourceHeight,
+      )
+      const effectedCanvas = document.createElement('canvas')
+      effectedCanvas.width = cropWidth
+      effectedCanvas.height = cropHeight
+      const effectedContext = effectedCanvas.getContext('2d')
+      if (!effectedContext) {
+        setCameraError('The browser could not prepare the local effects photo. Try again.')
+        return
       }
-      context.restore()
+      drawCroppedFrame(effectedContext, compositeSource, cropX, cropY, cropWidth, cropHeight, mirrorPreview)
+      drawCaptureDecorations(effectedContext, cropWidth, cropHeight, flashEnabled, cameraOverlay)
+      capturedData = effectedCanvas.toDataURL('image/jpeg', 0.94)
     }
-    const selectedPreset = FILTER_CATALOG.find((filter) => filter.id === selectedFilterId)
-    const advanced = isAdvancedFilter(selectedPreset)
-    const effectId = advancedEffectIdFor(selectedPreset)
-    const originalData = canvas.toDataURL('image/jpeg', 0.94)
     const createdAt = Date.now()
     const id = `${createdAt}-${Math.random().toString(36).slice(2, 8)}`
     const photo: Photo = {
       id,
-      data: originalData,
-      ...(advanced ? { originalData } : {}),
-      filterId: selectedFilterId,
-      intensity: intensity / 100,
-      adjustments: { ...adjustments },
+      data: capturedData,
+      originalData,
+      filterId: showOriginal ? ORIGINAL_FILTER_ID : selectedFilterId,
+      intensity: showOriginal ? 0 : intensity / 100,
+      adjustments: showOriginal ? DEFAULT_PHOTO_ADJUSTMENTS : { ...adjustments },
       createdAt,
-      processingType: advanced ? 'advanced' : 'realtime',
-      advancedEffectId: effectId,
-      processingStatus: advanced ? (effectId ? 'pending' : 'error') : undefined,
-      processingError: advanced && !effectId ? 'This advanced filter is not configured for photo processing.' : undefined,
+      processingType: 'realtime',
     }
     const evictedId = photos.length >= MAX_PHOTOS ? photos[photos.length - 1]?.id : undefined
-    if (evictedId) cancelPhotoProcessing(evictedId)
     setPhotos((current) => [photo, ...current].slice(0, MAX_PHOTOS))
-    if (advanced && effectId) processAdvancedPhoto(id, originalData, effectId, intensity / 100)
     setStripPhotoIds((current) => {
       const available = evictedId ? current.filter((selected) => selected !== evictedId) : current
       return available.length < 9 ? [...available, id] : available
@@ -694,7 +864,25 @@ export default function PhotoBoothPage() {
     setFlashVisible(true)
     if (flashTimeoutRef.current !== null) window.clearTimeout(flashTimeoutRef.current)
     flashTimeoutRef.current = window.setTimeout(() => setFlashVisible(false), 150)
-  }, [adjustments, cameraOverlay, cancelPhotoProcessing, flashEnabled, intensity, mirrorPreview, photos, previewRatio, processAdvancedPhoto, selectedFilterId])
+  }, [
+    adjustments,
+    backgroundEffect,
+    cameraOverlay,
+    faceEffect,
+    flashEnabled,
+    intensity,
+    localEffectsActive,
+    localVisionCanCapture,
+    localVisionError,
+    localVisionStatus,
+    mirrorPreview,
+    needsFaceLandmarks,
+    needsPersonSegmentation,
+    photos,
+    previewRatio,
+    selectedFilterId,
+    showOriginal,
+  ])
 
   useEffect(() => {
     if (countdown === null) return
@@ -715,6 +903,12 @@ export default function PhotoBoothPage() {
 
   const beginCountdown = () => {
     if (!cameraActive || editingPhoto) return
+    if (!localVisionCanCapture) {
+      setCameraError(localVisionStatus === 'error'
+        ? localVisionError
+        : 'Wait for the local camera effects to finish preparing before capturing.')
+      return
+    }
     setCameraError('')
     setBurstRemaining(0)
     setCountdown(timerSeconds)
@@ -722,6 +916,12 @@ export default function PhotoBoothPage() {
 
   const takeFourPhotos = () => {
     if (!cameraActive || editingPhoto) return
+    if (!localVisionCanCapture) {
+      setCameraError(localVisionStatus === 'error'
+        ? localVisionError
+        : 'Wait for the local camera effects to finish preparing before capturing.')
+      return
+    }
     setCameraError('')
     setBurstRemaining(4)
     setCountdown(timerSeconds)
@@ -742,23 +942,15 @@ export default function PhotoBoothPage() {
 
   const downloadPhoto = async (photo: Photo) => {
     setExportError('')
-    if (!isPhotoReadyForExport(photo)) {
-      setExportError(photo.processingStatus === 'pending'
-        ? 'Wait for the advanced effect to finish before downloading this photo.'
-        : 'Retry the advanced effect or switch this photo to Original before downloading.')
-      return
-    }
-
     try {
-      const isAdvanced = photo.processingType === 'advanced'
-      const imageData = isAdvanced ? photo.data : photo.originalData ?? photo.data
+      const imageData = photo.data
       const image = await loadImage(imageData)
       const canvas = document.createElement('canvas')
       createFilterProcessor().render(
         image,
         canvas,
-        isAdvanced ? ORIGINAL_FILTER_ID : photo.filterId,
-        isAdvanced ? 0 : photo.intensity,
+        photo.filterId,
+        photo.intensity,
         Number.POSITIVE_INFINITY,
         41,
         photo.adjustments,
@@ -774,7 +966,6 @@ export default function PhotoBoothPage() {
 
   const clearPhotos = () => {
     if (!window.confirm('Clear every saved photo from this page?')) return
-    cancelPhotoProcessing()
     setPhotos([])
     setStripPhotoIds([])
     setEditingId(null)
@@ -783,7 +974,6 @@ export default function PhotoBoothPage() {
 
   const removePhoto = (id: string) => {
     if (!window.confirm('Delete this saved photo?')) return
-    cancelPhotoProcessing(id)
     setPhotos((current) => current.filter((photo) => photo.id !== id))
     setStripPhotoIds((current) => current.filter((selected) => selected !== id))
     if (editingId === id) setEditingId(null)
@@ -801,14 +991,26 @@ export default function PhotoBoothPage() {
     setShowOriginal(false)
   }
 
-  const retryPhotoProcessing = (photo: Photo) => {
-    if (photo.processingType !== 'advanced' || !photo.advancedEffectId) return
-    processAdvancedPhoto(
-      photo.id,
-      photo.originalData ?? photo.data,
-      photo.advancedEffectId,
-      photo.intensity,
-    )
+  const toggleModal = (modal: Exclude<ModalName, null>) => {
+    setActiveModal((current) => current === modal ? null : modal)
+  }
+
+  const stepFilter = useCallback((direction: -1 | 1) => {
+    const filterId = getAdjacentFilterId(selectedFilterId, direction)
+    const filter = FILTERS.find((item) => item.id === filterId)
+    setActiveFilterCategory(filter && filter.category !== 'Advanced' ? filter.category : 'All')
+    setSearch('')
+    selectFilter(filterId)
+  }, [selectedFilterId, selectFilter])
+
+  const openEditPanel = () => {
+    if (activeModal === 'filters') {
+      setActiveModal(null)
+      return
+    }
+
+    if (!editingPhoto && photos[0]) editPhoto(photos[0])
+    setActiveModal('filters')
   }
 
   const displayedError = cameraError || exportError
@@ -817,17 +1019,6 @@ export default function PhotoBoothPage() {
     <main className={`garden-page fixed inset-0 h-[100dvh] w-screen overflow-hidden text-ivory-50 ${activeModal ? 'z-[50]' : ''}`}>
       <Navigation visible={navigationVisible} />
       <section className="absolute inset-0 h-[100dvh] w-screen overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setNavigationVisible((visible) => !visible)}
-          aria-controls="site-navigation"
-          aria-pressed={navigationVisible}
-          aria-label={navigationVisible ? 'Hide navigation' : 'Show navigation'}
-          style={{ top: navigationVisible ? 'calc(max(0.75rem, env(safe-area-inset-top)) + 4.5rem)' : 'max(0.75rem, env(safe-area-inset-top))' }}
-          className="absolute right-3 z-[60] grid h-11 w-11 place-items-center rounded-full border border-gold-400/25 bg-plum-900/85 text-lavender-300 shadow-lg backdrop-blur-sm transition-[top,color,border-color] duration-300 hover:border-gold-400/60 hover:text-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none"
-        >
-          {navigationVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-        </button>
         <section aria-label="Camera" className="absolute inset-0 overflow-hidden bg-[linear-gradient(145deg,#35204F,#24152F_68%)]">
           <div className="absolute inset-0">
             <video ref={videoRef} playsInline muted aria-hidden="true" className="pointer-events-none absolute h-px w-px opacity-0" />
@@ -896,47 +1087,70 @@ export default function PhotoBoothPage() {
                 <span className="max-w-[14rem] truncate rounded-full bg-plum-900/75 px-3 py-1.5 text-xs text-ivory-50">
                   {isEditing
                     ? 'Editing captured photo'
-                    : isAdvancedFilter(selectedFilter)
-                      ? `${selectedFilter?.name ?? 'Advanced effect'} · applies after capture`
-                      : `${selectedFilter?.name ?? 'Original'} · ${intensity}%`}
+                    : `${selectedFilter?.name ?? 'Original'} · ${intensity}%`}
                 </span>
-                {isEditing && <button type="button" onClick={() => setShowOriginal((value) => !value)} className="grid h-9 place-items-center rounded-full bg-plum-900/75 px-3 text-xs text-ivory-50">{showOriginal ? 'Original' : 'Before / after'}</button>}
+                {isEditing && <button type="button" onClick={() => setShowOriginal((value) => !value)} className="grid min-h-11 place-items-center rounded-full bg-plum-900/75 px-3 text-xs text-ivory-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400">{showOriginal ? 'Original' : 'Before / after'}</button>}
               </div>
             )}
           </div>
 
-          <div className="absolute left-1/2 top-[max(.75rem,env(safe-area-inset-top))] z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-gold-400/25 bg-plum-900/78 p-1 shadow-[0_10px_32px_rgba(13,7,18,.36)] backdrop-blur-md sm:gap-2 sm:p-1.5">
-            <button type="button" onClick={switchCamera} disabled={!cameraActive || cameraBusy} title="Switch camera" aria-label="Switch camera" className="grid h-10 w-10 place-items-center rounded-full text-ivory-50 transition hover:text-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 disabled:cursor-not-allowed disabled:opacity-40">
+          <div className="absolute left-3 top-[max(.75rem,env(safe-area-inset-top))] z-30 flex items-center gap-1 rounded-full border border-gold-400/25 bg-plum-900/78 p-1 shadow-[0_10px_32px_rgba(13,7,18,.36)] backdrop-blur-md">
+            <button type="button" onClick={switchCamera} disabled={!cameraActive || cameraBusy} title="Switch camera" aria-label="Switch camera" className="grid h-11 w-11 place-items-center rounded-full text-ivory-50 transition hover:text-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none">
               <SwitchCamera className="h-4 w-4" />
             </button>
-            <button type="button" onClick={() => setTimerSeconds((current) => current === 3 ? 5 : current === 5 ? 10 : 3)} title={`Countdown ${timerSeconds} seconds`} aria-label={`Countdown ${timerSeconds} seconds`} className="grid h-10 w-10 place-items-center rounded-full text-ivory-50 transition hover:text-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400">
+            <button type="button" onClick={() => setTimerSeconds((current) => current === 3 ? 5 : current === 5 ? 10 : 3)} title={`Countdown ${timerSeconds} seconds`} aria-label={`Countdown ${timerSeconds} seconds`} className="grid h-11 w-11 place-items-center rounded-full text-ivory-50 transition hover:text-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none">
               <span className="relative"><Timer className="h-4 w-4" /><span className="absolute -bottom-2 left-1/2 -translate-x-1/2 text-[8px] font-bold">{timerSeconds}</span></span>
             </button>
-            <button type="button" onClick={takeFourPhotos} disabled={!cameraActive || countdown !== null || isEditing} title="Take 4 photos" aria-label="Take 4 photos" className="grid h-10 w-10 place-items-center rounded-full text-ivory-50 transition hover:text-gold-400 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400">
+            <button type="button" onClick={takeFourPhotos} disabled={!cameraActive || countdown !== null || isEditing || !localVisionCanCapture} title="Take 4 photos" aria-label="Take 4 photos" className="grid h-11 w-11 place-items-center rounded-full text-ivory-50 transition hover:text-gold-400 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none">
               <CopyPlus className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="absolute bottom-[calc(max(.875rem,env(safe-area-inset-bottom))+6.5rem)] left-1/2 z-20 flex -translate-x-1/2 items-end gap-2 sm:bottom-[max(.875rem,env(safe-area-inset-bottom))] sm:gap-3">
-            <button type="button" onClick={() => setActiveModal('camera')} aria-label="Open camera settings" title="Settings" className="grid h-12 w-12 place-items-center rounded-full border border-gold-400/35 bg-plum-900/82 text-gold-400 shadow-[0_10px_32px_rgba(13,7,18,.38)] backdrop-blur-md transition hover:scale-105 hover:border-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 sm:h-[52px] sm:w-[52px]">
-              <Aperture className="h-[20px] w-[20px] sm:h-[22px] sm:w-[22px]" />
+          <div style={{ top: navigationVisible ? 'calc(max(0.75rem, env(safe-area-inset-top)) + 4.5rem)' : 'max(0.75rem, env(safe-area-inset-top))' }} className="absolute right-3 z-30 flex items-center gap-0.5 rounded-full border border-gold-400/25 bg-plum-900/78 p-1 shadow-[0_10px_32px_rgba(13,7,18,.36)] backdrop-blur-md transition-[top] duration-300 motion-reduce:transition-none">
+            <button type="button" onClick={() => toggleModal('camera')} aria-haspopup="dialog" aria-controls="camera-settings-panel" aria-expanded={activeModal === 'camera'} aria-label="Camera settings" title="Camera settings" className="grid h-11 w-11 place-items-center rounded-full text-gold-400 transition hover:text-ivory-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none">
+              <Aperture className="h-5 w-5" />
+            </button>
+            <button type="button" onClick={() => toggleModal('collection')} aria-haspopup="dialog" aria-controls="photo-collection-panel" aria-expanded={activeModal === 'collection'} aria-label={`Open photo collection, ${photos.length} saved`} title="Photo collection" className="relative grid h-11 w-11 place-items-center rounded-full text-gold-400 transition hover:text-ivory-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none">
+              <Images className="h-5 w-5" />
+              {photos.length > 0 && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-gold-400 px-1 text-[9px] font-bold text-purple-800">{photos.length}</span>}
             </button>
             <button
               type="button"
-              disabled={!cameraActive || countdown !== null || isEditing}
+              onClick={() => setNavigationVisible((visible) => !visible)}
+              aria-controls="site-navigation"
+              aria-pressed={navigationVisible}
+              aria-label={navigationVisible ? 'Hide navigation' : 'Show navigation'}
+              className="grid h-11 w-11 place-items-center rounded-full text-lavender-300 transition hover:text-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none"
+            >
+              {navigationVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+          <div className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-[minmax(44px,1fr)_44px_76px_44px_minmax(44px,1fr)] grid-rows-[auto_auto] items-center gap-x-1 gap-y-1 bg-gradient-to-t from-[#160e1e]/95 via-[#160e1e]/65 to-transparent px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] max-[430px]:bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4rem)] sm:px-6">
+            <span role="status" aria-live="polite" aria-atomic="true" className="col-start-3 row-start-1 max-w-[8rem] justify-self-center truncate rounded-full bg-plum-900/85 px-2 py-1 text-[10px] leading-4 text-gold-400">
+              {selectedFilterLabel}
+            </span>
+            <button type="button" onClick={() => toggleModal('filters')} aria-haspopup="dialog" aria-controls="filters-panel" aria-expanded={activeModal === 'filters'} aria-label="Open filters panel" title="Filters" className="col-start-1 row-start-2 flex h-11 w-11 items-center justify-center gap-2 rounded-full border border-gold-400/35 bg-plum-900/82 text-gold-400 shadow-[0_10px_32px_rgba(13,7,18,.38)] backdrop-blur-md transition hover:border-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none min-[520px]:w-auto min-[520px]:justify-self-end min-[520px]:px-3">
+              <SlidersHorizontal className="h-5 w-5 shrink-0" />
+              <span className="hidden text-xs font-medium min-[520px]:inline">Filters</span>
+            </button>
+            <button type="button" onClick={() => stepFilter(-1)} aria-label="Previous filter" title="Previous filter" className="col-start-2 row-start-2 grid h-11 w-11 place-items-center rounded-full border border-gold-400/30 bg-plum-900/82 text-lavender-300 shadow-[0_10px_32px_rgba(13,7,18,.38)] backdrop-blur-md transition hover:border-gold-400 hover:text-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none">
+              <ChevronLeft aria-hidden="true" className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              className="col-start-3 row-start-2 grid h-[76px] w-[76px] place-items-center rounded-full border-[5px] border-ivory-50 bg-gold-400 shadow-[0_0_0_6px_rgba(214,181,109,.22),0_16px_38px_rgba(13,7,18,.42)] transition-transform hover:scale-[1.04] active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 focus-visible:outline-offset-4 disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none motion-reduce:transition-none sm:h-[80px] sm:w-[80px]"
+              disabled={!cameraActive || countdown !== null || isEditing || !localVisionCanCapture}
               onClick={beginCountdown}
-              aria-label={`Capture photo after ${timerSeconds} seconds`}
-              className="grid h-[68px] w-[68px] place-items-center rounded-full border-[5px] border-ivory-50 bg-gold-400 shadow-[0_0_0_6px_rgba(214,181,109,.22),0_16px_38px_rgba(13,7,18,.42)] transition-transform hover:scale-[1.04] active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 focus-visible:outline-offset-4 disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transition-none sm:h-[80px] sm:w-[80px]"
+              aria-label={localVisionCanCapture ? `Capture photo after ${timerSeconds} seconds` : 'Capture unavailable while local effects prepare'}
             >
               <span className="sr-only">Capture photo</span>
             </button>
-            <button type="button" onClick={() => setActiveModal('filters')} aria-label="Open filters" title="Filters" className="flex h-12 items-center justify-center gap-2 rounded-full border border-gold-400/35 bg-plum-900/82 px-3 text-gold-400 shadow-[0_10px_32px_rgba(13,7,18,.38)] backdrop-blur-md transition hover:scale-105 hover:border-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 sm:h-[52px]">
-              <SlidersHorizontal className="h-5 w-5" />
-              <span className="text-xs font-medium">Filters</span>
+            <button type="button" onClick={() => stepFilter(1)} aria-label="Next filter" title="Next filter" className="col-start-4 row-start-2 grid h-11 w-11 place-items-center rounded-full border border-gold-400/30 bg-plum-900/82 text-lavender-300 shadow-[0_10px_32px_rgba(13,7,18,.38)] backdrop-blur-md transition hover:border-gold-400 hover:text-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none">
+              <ChevronRight aria-hidden="true" className="h-5 w-5" />
             </button>
-            <button type="button" onClick={() => setActiveModal('collection')} aria-label="Open photostrip layout options and saved photos" title="Photostrip layout" className="relative grid h-12 w-12 place-items-center rounded-full border border-gold-400/35 bg-plum-900/82 text-gold-400 shadow-[0_10px_32px_rgba(13,7,18,.38)] backdrop-blur-md transition hover:scale-105 hover:border-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 sm:h-[52px] sm:w-[52px]">
-              <Images className="h-[20px] w-[20px] sm:h-[22px] sm:w-[22px]" />
-              {photos.length > 0 && <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-gold-400 px-1 text-[9px] font-bold text-purple-800">{photos.length}</span>}
+            <button type="button" onClick={openEditPanel} aria-haspopup="dialog" aria-controls="filters-panel" aria-expanded={activeModal === 'filters'} aria-label={photos.length ? 'Edit the most recent photo' : 'Open photo controls'} title={photos.length ? 'Edit the most recent photo' : 'Open photo controls'} className="col-start-5 row-start-2 flex h-11 w-11 items-center justify-center gap-2 rounded-full border border-gold-400/35 bg-plum-900/82 text-gold-400 shadow-[0_10px_32px_rgba(13,7,18,.38)] backdrop-blur-md transition hover:border-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400 motion-reduce:transition-none min-[520px]:w-auto min-[520px]:justify-self-start min-[520px]:px-3">
+              <Pencil className="h-4 w-4 shrink-0" />
+              <span className="hidden truncate text-xs font-medium min-[520px]:inline">Edit</span>
             </button>
           </div>
         </section>
@@ -944,12 +1158,12 @@ export default function PhotoBoothPage() {
         {displayedError && (
           <div role="alert" className="absolute bottom-28 left-1/2 z-40 flex w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 items-start justify-between gap-3 rounded-xl border border-pink-100/25 bg-plum-900/95 px-4 py-3 text-sm text-pink-100 shadow-xl">
             <span>{displayedError}</span>
-            <button type="button" onClick={() => { setCameraError(''); setExportError('') }} aria-label="Dismiss message" className="grid h-8 w-8 shrink-0 place-items-center rounded-full hover:bg-white/10"><X className="h-4 w-4" /></button>
+            <button type="button" onClick={() => { setCameraError(''); setExportError('') }} aria-label="Dismiss message" className="grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400"><X className="h-4 w-4" /></button>
           </div>
         )}
       </section>
 
-      <PhotoBoothModal open={activeModal === 'camera'} title="Camera settings" onClose={() => setActiveModal(null)} className="max-w-xl">
+      <PhotoBoothModal id="camera-settings-panel" open={activeModal === 'camera'} title="Camera settings" onClose={() => setActiveModal(null)} className="max-w-xl">
         <div className="space-y-5 p-5">
           <div className="grid gap-3 sm:grid-cols-2">
             <button type="button" onClick={switchCamera} disabled={!cameraActive || cameraBusy} className="flex min-h-14 items-center justify-between rounded-xl border border-gold-400/20 px-4 text-sm text-ivory-50 transition hover:border-gold-400/60 disabled:opacity-40">
@@ -992,11 +1206,43 @@ export default function PhotoBoothPage() {
               </select>
             </label>
             <label className="space-y-2 rounded-xl border border-gold-400/20 p-4">
+              <span className="text-sm text-ivory-50">Face accessory</span>
+              <select value={faceEffect} onChange={(event) => setFaceEffect(event.target.value as FaceEffectSelection)} className="min-h-11 w-full rounded-lg border border-gold-400/20 bg-plum-900 px-3 text-sm text-ivory-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400">
+                {FACE_EFFECT_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>
+            </label>
+            <label className="space-y-2 rounded-xl border border-gold-400/20 p-4">
+              <span className="text-sm text-ivory-50">Background effect</span>
+              <select value={backgroundEffect} onChange={(event) => setBackgroundEffect(event.target.value as BackgroundEffectSelection)} className="min-h-11 w-full rounded-lg border border-gold-400/20 bg-plum-900 px-3 text-sm text-ivory-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400">
+                {BACKGROUND_EFFECT_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>
+            </label>
+            <label className="space-y-2 rounded-xl border border-gold-400/20 p-4">
               <span className="text-sm text-ivory-50">Capture aspect ratio</span>
               <select value={previewRatio} onChange={(event) => setPreviewRatio(event.target.value as PreviewRatio)} className="min-h-11 w-full rounded-lg border border-gold-400/20 bg-plum-900 px-3 text-sm text-ivory-50">
                 <option value="preview">Match camera preview</option><option value="16:9">16:9 landscape</option><option value="4:3">4:3 classic</option><option value="1:1">1:1 square</option>
               </select>
             </label>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-gold-400/20 bg-plum-950/60 p-4">
+            <p className="text-xs leading-5 text-lavender-300">Face tracking and background masks run on this device. Camera frames, landmarks, and masks stay in this browser.</p>
+            <div aria-live="polite" aria-atomic="true" className="text-sm text-ivory-50">
+              {localVisionStatus === 'idle' && 'Choose a face or background effect to prepare its local model.'}
+              {localVisionStatus === 'loading' && 'Preparing local camera effects…'}
+              {localVisionStatus === 'error' && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p role="alert" className="min-w-0 flex-1 text-pink-100">{localVisionError}</p>
+                  <button type="button" onClick={() => setLocalVisionRetry((attempt) => attempt + 1)} className="min-h-11 rounded-full border border-gold-400/35 px-4 text-xs text-gold-400 transition hover:border-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400">
+                    Retry effects
+                  </button>
+                </div>
+              )}
+              {localVisionStatus === 'ready' && !cameraActive && 'Local models are ready. Start the camera to preview the effect.'}
+              {localVisionStatus === 'ready' && cameraActive && localVisionHasResults && 'Local effects are tracking the camera preview.'}
+              {localVisionStatus === 'ready' && cameraActive && !localVisionHasResults && needsFaceLandmarks && 'No face detected. Move into the camera frame to use this accessory.'}
+              {localVisionStatus === 'ready' && cameraActive && !localVisionHasResults && !needsFaceLandmarks && 'Preparing the person mask for the background effect…'}
+            </div>
           </div>
 
           {cameraActive
@@ -1005,13 +1251,8 @@ export default function PhotoBoothPage() {
         </div>
       </PhotoBoothModal>
 
-      <PhotoBoothModal open={activeModal === 'filters'} title="Filters & customization" onClose={() => setActiveModal(null)} className="max-w-5xl">
+      <PhotoBoothModal id="filters-panel" open={activeModal === 'filters'} title="Filters & customization" onClose={() => setActiveModal(null)} className="max-w-5xl">
         <div className="space-y-5 p-4 md:p-6">
-          {isAdvancedFilter(selectedFilter) && (
-            <p role="status" className="rounded-xl border border-gold-400/25 bg-gold-400/10 px-4 py-3 text-sm leading-6 text-ivory-50">
-              This effect is applied to a captured photo. Your live camera preview stays in the browser and is not sent for processing.
-            </p>
-          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button type="button" onClick={() => setShowOriginal((value) => !value)} aria-pressed={showOriginal} className={`min-h-11 rounded-full border px-4 text-xs ${showOriginal ? 'border-gold-400 bg-gold-400 text-purple-800' : 'border-gold-400/25 text-ivory-50'}`}>
               {showOriginal ? 'Showing original' : 'Before / after'}
@@ -1019,50 +1260,20 @@ export default function PhotoBoothPage() {
             {isEditing && <button type="button" onClick={() => editingPhoto && void downloadPhoto(editingPhoto)} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-gold-400/25 px-4 text-xs text-ivory-50"><Download className="h-4 w-4" /> Save photo</button>}
             {isEditing && <button type="button" onClick={() => { setEditingId(null); setShowOriginal(false) }} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-gold-400/25 px-4 text-xs text-ivory-50"><Check className="h-4 w-4" /> Done</button>}
           </div>
-          {isEditing && editingPhoto?.processingStatus && (
-            <div
-              role={editingPhoto.processingStatus === 'error' ? 'alert' : 'status'}
-              aria-live={editingPhoto.processingStatus === 'error' ? 'assertive' : 'polite'}
-              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
-                editingPhoto.processingStatus === 'error'
-                  ? 'border-pink-100/30 bg-pink-100/10 text-pink-100'
-                  : 'border-gold-400/25 bg-gold-400/10 text-ivory-50'
-              }`}
-            >
-              <span>
-                {editingPhoto.processingStatus === 'pending'
-                  ? 'Applying the advanced effect…'
-                  : editingPhoto.processingStatus === 'complete'
-                    ? 'Advanced effect ready.'
-                    : editingPhoto.processingError ?? 'The advanced effect could not be applied.'}
-              </span>
-              {editingPhoto.processingStatus === 'error' && editingPhoto.advancedEffectId && (
-                <button
-                  type="button"
-                  onClick={() => retryPhotoProcessing(editingPhoto)}
-                  className="min-h-11 rounded-full border border-pink-100/40 px-4 text-xs font-semibold text-ivory-50 hover:bg-pink-100/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400"
-                >
-                  Retry effect
-                </button>
-              )}
-            </div>
-          )}
           <FilterLibrary
             selectedFilterId={selectedFilterId}
             intensity={intensity}
             adjustments={adjustments}
             favorites={favorites}
             recentFilters={recentFilters}
-            activeCategory={activeCategory}
+            activeCategory={activeFilterCategory}
             search={search}
             onSelect={changePhotoFilter}
             onIntensityChange={updateIntensity}
             onToggleFavorite={toggleFavorite}
-            onCategoryChange={setActiveCategory}
+            onCategoryChange={setActiveFilterCategory}
             onSearchChange={setSearch}
             onReset={resetFilter}
-            advancedProcessingConsent={advancedProcessingConsent}
-            onAdvancedProcessingConsentChange={setAdvancedProcessingConsent}
             cameraActive={cameraActive}
             cameraBusy={cameraBusy}
             cameraError={cameraError}
@@ -1097,7 +1308,7 @@ export default function PhotoBoothPage() {
         </div>
       </PhotoBoothModal>
 
-      <PhotoBoothModal open={activeModal === 'collection'} title={`Photo collection · ${photos.length} saved`} onClose={() => setActiveModal(null)} className="max-w-6xl">
+      <PhotoBoothModal id="photo-collection-panel" open={activeModal === 'collection'} title={`Photo collection · ${photos.length} saved`} onClose={() => setActiveModal(null)} className="max-w-6xl">
         <div className="grid min-h-[68dvh] md:grid-cols-[minmax(0,1.15fr)_minmax(320px,.85fr)]">
           <section aria-labelledby="saved-photos-heading" className="border-b border-gold-400/15 p-4 md:border-b-0 md:border-r md:p-5">
             <div className="mb-4 flex items-center justify-between gap-3">
@@ -1114,38 +1325,11 @@ export default function PhotoBoothPage() {
                       <button type="button" onClick={() => editPhoto(photo)} className="block aspect-[4/3] w-full overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400" aria-label={`Edit photo captured ${new Date(photo.createdAt).toLocaleTimeString()}`}>
                         <ProcessedPhoto photo={photo} alt={`Captured moment ${new Date(photo.createdAt).toLocaleTimeString()}`} className="h-full w-full object-cover" />
                       </button>
-                      {photo.processingStatus && (
-                        <div
-                          role={photo.processingStatus === 'error' ? 'alert' : 'status'}
-                          aria-live={photo.processingStatus === 'error' ? 'assertive' : 'polite'}
-                          className={`flex flex-wrap items-center justify-between gap-2 px-2 py-2 text-[11px] ${
-                            photo.processingStatus === 'error' ? 'text-pink-100' : 'text-lavender-300'
-                          }`}
-                        >
-                          <span>
-                            {photo.processingStatus === 'pending'
-                              ? 'Applying effect…'
-                              : photo.processingStatus === 'complete'
-                                ? 'Effect ready'
-                                : photo.processingError ?? 'Effect failed'}
-                          </span>
-                          {photo.processingStatus === 'error' && photo.advancedEffectId && (
-                            <button
-                              type="button"
-                              onClick={() => retryPhotoProcessing(photo)}
-                              className="min-h-9 rounded-full border border-pink-100/35 px-3 text-[11px] font-semibold text-ivory-50 hover:bg-pink-100/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400"
-                            >
-                              Retry
-                            </button>
-                          )}
-                        </div>
-                      )}
                       <div className="flex items-center justify-between px-1">
                         <button
                           type="button"
                           onClick={() => void downloadPhoto(photo)}
-                          aria-label={isPhotoReadyForExport(photo) ? 'Download photo' : 'Download unavailable until the advanced effect is ready'}
-                          disabled={!isPhotoReadyForExport(photo)}
+                          aria-label="Download photo"
                           className="grid h-11 w-11 place-items-center text-gold-400 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <Download className="h-4 w-4" />
@@ -1189,7 +1373,7 @@ export default function PhotoBoothPage() {
         </div>
       </PhotoBoothModal>
 
-      <PhotoBoothModal open={activeModal === 'editor'} title="Photo strip editor" onClose={() => setActiveModal(null)} className="max-w-[1500px]">
+      <PhotoBoothModal id="photo-strip-editor-panel" open={activeModal === 'editor'} title="Photo strip editor" onClose={() => setActiveModal(null)} className="max-w-[1500px]">
         <StripComposer
           photos={photos}
           selectedIds={stripPhotoIds}

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { createFilterProcessor, ORIGINAL_FILTER_ID } from '@/lib/photobooth/filters'
+import { getPhotoRenderSource } from '@/lib/photobooth/photo-render-source'
 import type { StripPhoto } from '@/lib/photobooth/strip'
 
 type ProcessedPhotoProps = {
@@ -33,7 +34,7 @@ export function ProcessedPhoto({ photo, alt, className = '' }: ProcessedPhotoPro
       const canvas = canvasRef.current
       if (!disposed && canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
     }
-    image.src = isAdvanced ? photo.data : photo.originalData ?? photo.data
+    image.src = getPhotoRenderSource(photo)
     return () => { disposed = true }
   }, [photo])
 
